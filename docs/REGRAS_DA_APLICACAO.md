@@ -1,7 +1,7 @@
 # ForgeRouter — Regras da Aplicação
 
 > Documento de referência das regras de negócio e comportamento do ForgeRouter
-> (Hermes AI Proxy Router). Atualizado em 2026-06-11. Complementa o PRD
+> (Hermes AI Proxy Router). Atualizado em 2026-11-15. Complementa o PRD
 > (`HERMES_AI_PROXY_ROUTER_PRD_v2.md`) e o `CLAUDE.md` com as regras vigentes no código.
 
 ---
@@ -153,7 +153,10 @@ Requisição → POST /v1/chat/completions
 ├─ 1. AUTENTICAÇÃO ─── key de agente válida? sem key/inválida → 401
 │                      banco fora do ar → passa sem atribuição
 ├─ 2. PERMISSÕES ───── só os modelos associados ("on") ao agente
-├─ 3. CAPACIDADE ───── tools → tool_call · imagem → vision · senão text
+├─ 3. CAPACIDADE ───── tools → tool_call · imagem → vision · senão text;
+│                      classe code (só forgerouter/code) → modelos com code +
+│                      tool_call, com rebaixamento para tool_call/text quando
+│                      nenhum consegue atender o pedido (seção 7)
 ├─ 4. SAÚDE ────────── só modelos healthy (falha de runtime volta após 10 min,
 │                      ou após o Retry-After enviado pelo provider num 429)
 ├─ 5. ORDENAÇÃO ─────  a) sticky: o último modelo com sucesso para o par
@@ -174,7 +177,10 @@ Requisição → POST /v1/chat/completions
 │                      para o fim de tudo por BREAKER_COOLDOWN_SECONDS (120);
 │                      meio-aberto depois (uma sonda). Deprioriza, nunca exclui.
 │                      Estado em memória — zera no restart.
-└─ 8. EXECUÇÃO ─────── tenta em ordem; erro (HTTP ≥ 400/exceção) → grava evento
+├─ 8. CONTEXTO ─────── só candidatos cuja janela útil comporta o prompt; rotas
+│                      virtuais exigem janela catalogada ≥ 64k (seção 10);
+│                      nada cabe → truncamento (se ligado) ou 413 context_too_large
+└─ 9. EXECUÇÃO ─────── tenta em ordem; erro (HTTP ≥ 400/exceção) → grava evento
                        (com a classe `demand` resolvida), marca unhealthy
                        (runtime) e tenta o próximo;
                        todos falharam → 502 all_providers_failed
@@ -191,21 +197,48 @@ Requisição → POST /v1/chat/completions
 
 - Modelos virtuais expostos em `/v1/models`: `forgerouter/auto|simple|standard|
   complex|reasoning|vision|audio|code`.
-- `auto` classifica cada pedido, nesta ordem: imagem → vision; sinal de código
-  na última mensagem do usuário (bloco ```` ``` ````, nome de arquivo, verbos
-  como "refatore"/"implemente"/"fix the bug") → code; dica de raciocínio por
+- `auto` classifica cada pedido, nesta ordem: imagem → vision; áudio → audio;
+  dica de raciocínio por
   **palavra inteira** ("passo a passo", "prove" — "aprove"/"provedor" não
   disparam) → reasoning; senão tamanho do prompt e presença de tools decidem
   entre simple (< ~1,5k chars), standard (< ~8k) e complex — o histórico da
   conversa conta com peso 1/4, para follow-ups curtos em conversas longas não
   escalarem de classe.
+- **`auto` nunca escolhe a classe code** (Marcelo, 2026-11-15). Quem usa o
+  ForgeRouter são os agentes do Hermes e os serviços, que conversam e usam
+  ferramentas e nunca editam código (código é com Claude Code, Codex e agy, que
+  usam login próprio e não passam pelo ForgeRouter). A detecção de código por
+  palavras mandava esses pedidos para o grupo de código: memória injetada,
+  caminhos de arquivo, "não implemente" nas rotinas (incidentes de 2026-07-23 e
+  2026-10-12) e, em 2026-11-15, 639 pedidos numa semana, 13,8% com falha. A classe
+  code só existe quando pedida explicitamente: `forgerouter/code`.
+- **O grupo `forgerouter/code` é de modelos gerais** com as capabilities `code` **e**
+  `tool_call`. Modelo só de código (sem `tool_call`) nunca o atende.
+- **Modelos só de código ficam desligados** (desligamento manual, seção 5):
+  codestral e north-mini-code. Não servem a agentes, que precisam de texto e
+  ferramentas para se comunicar; a configuração fica guardada e religa à mão.
+- **Classificadores de segurança ficam desligados** (desligamento manual, seção 5):
+  llama-guard e os nemoguard/nemotron safety/content-safety. Respondem só
+  "seguro/inseguro", nunca o texto pedido. Em 2026-11-15 o
+  `nemotron-safety-guard-8b-v3` tinha atendido 497 pedidos do Hindsight em 14 dias
+  e a análise de Messages do ForgeHub, que falhou por não receber JSON. Nunca
+  servem a agentes nem a serviços; um modelo novo desse tipo entra desligado.
 - A classe resolvida é gravada em cada evento (`route_events.demand`) para
   auditoria; pedidos de modelo concreto ficam com demand nula.
 - **Cadeias automáticas por banda de rank**: simple = rank < 30 · standard =
-  30–49 · complex = ≥ 50 · reasoning/vision/audio/code = somente modelos com a
-  capability no catálogo (particularidade de catálogo: sem a capability, o
-  modelo nunca serve a classe). A banda usa o rank estático; a ordem dentro da
-  cadeia usa o score dinâmico (seção 6).
+  30–49 · complex = ≥ 50 · reasoning/vision/audio = somente modelos com a
+  capability no catálogo; code = modelos com `code` e `tool_call` (particularidade de catálogo: sem a capability, o
+  modelo não entra na cadeia da classe). A banda usa o rank estático; a ordem
+  dentro da cadeia usa o score dinâmico (seção 6).
+- **Rebaixamento da classe code** (desde 2026-07-23, confirmado pelo Marcelo em
+  2026-11-15): `code` é **preferência de qualidade**, não exigência — um modelo
+  sem a capability ainda escreve código, só pior. Quando nenhum modelo do grupo
+  consegue atender o pedido (saudável, permitido para o agente e com janela que
+  comporta o prompt — seção 10), o pedido **não falha**: cai para o pool geral (`tool_call` se houver tools, senão `text`),
+  ordenado pelo score dinâmico. O evento grava `demand = code` com
+  `required_capability ≠ code`, o sinal contável de "sem opção de código". Já
+  `vision` e `audio` são **exigência**: sem modelo com a capability, não há
+  rebaixamento.
 - **Cadeia customizada** por classe é salva em `ai_router.demand_routes` e tem
   precedência sobre a automática.
 - **Economia de tokens** é o objetivo: trabalho curto vai para modelo pequeno,
@@ -262,7 +295,43 @@ Requisição → POST /v1/chat/completions
   requisição segue normalmente — "falha de tokenizer nunca quebra roteamento",
   igual à regra de falha de banco.
 
-## 10. Dashboard — comportamentos
+## 10. Janela de contexto e roteamento seguro
+
+- **Nunca chamar um candidato cuja janela útil não comporta o prompt.** Janela
+  útil = janela real do modelo × `trigger_percent` (padrão 80%), comparada ao
+  prompt normalizado (mesmo estimador da seção 9).
+- **Rotas virtuais** (`auto` e `forgerouter/*`) exigem janela **catalogada** de
+  pelo menos 64k tokens (`MINIMUM_VIRTUAL_CONTEXT`, o piso do Hermes Agent),
+  mesmo que o prompt coubesse. **Janela desconhecida não é passe livre**: o
+  modelo é excluído da rota virtual (desde 2026-09-18). Pedido de **modelo
+  concreto** pode usar modelo abaixo de 64k ou sem catálogo, se o prompt couber.
+- **De onde vem a janela**: fonte documentada (catálogo, preço do provedor,
+  `config/model_pricing_overrides.json` com fonte) ou a **descoberta ativa**
+  (`POST /admin/pricing/discover-context`, `scripts/discover_context_windows.py`),
+  que testa o modelo de verdade e grava só um **limite inferior confirmado** em
+  `config/model_context_discovered.json`. **Nunca deduzir a janela por sinais
+  indiretos** (ex.: "o modelo irmão tem 1M"). A descoberta nunca roda dentro de
+  uma requisição nem no health scan, porque cada modelo custa até 5 chamadas reais;
+  um 429 nunca é lido como "prompt longo demais".
+- **Quando nenhum candidato cabe**: com truncamento ligado, corta os turnos mais
+  antigos (resumidos por um modelo barato quando possível) até caber no maior
+  orçamento disponível; o truncamento é **com perda** e vem **desligado** por
+  padrão (`context_truncation_enabled`). Desligado, ou se só a parte protegida
+  (mensagens de sistema + último turno) já não couber, a resposta é
+  **`413 context_too_large`**, sem chamar nenhum provedor.
+- Cada pedido grava em `route_events` `context_window`, `context_budget`,
+  `context_action` (none/truncated/summarized/rejected) e
+  `context_candidates_skipped`.
+- **Rebaixamento e reservas contam só candidatos que servem o pedido**
+  (2026-11-15). O rebaixamento da classe code (seção 7) dispara quando nenhum
+  modelo de código consegue atender o prompt, e as reservas (seção 6, camada 6)
+  quando menos de `AUTO_INCLUDE_MIN_HEALTHY` conseguem — pelo mesmo critério
+  deste filtro (`app/context_policy.py: serviceable_candidates`). Antes, as duas
+  regras olhavam a lista crua: em 2026-11-15, das 00:26 às 00:33 UTC, os únicos
+  modelos de código saudáveis eram sem janela catalogada, nenhuma das duas
+  disparou e 42 pedidos (Hindsight, Hephaestus, Athos) receberam 413.
+
+## 11. Dashboard — comportamentos
 
 - **Sincronismo**: atualização automática a cada 5s, com **botão global
   "Sync: on/off"** na sidebar (persistido por navegador) e **pausa automática**
@@ -278,7 +347,7 @@ Requisição → POST /v1/chat/completions
   sempre conversa como um agente específico (a key dele atribui o uso e aplica
   os controles de modelo).
 
-## 11. Banco de dados e migrations
+## 12. Banco de dados e migrations
 
 - Banco **`forgerouter`** (Foundation-managed, container
   `hermes_foundation_pg_postgres`), usuário `proxyrouter_user`, schema
@@ -297,7 +366,7 @@ Requisição → POST /v1/chat/completions
 - Modelos se ligam por `public_id` (ex.: `local/qwen2.5:1.5b`).
 - `.env` guarda apenas `DATABASE_URL` e afins — **nunca commitar**.
 
-## 12. Segurança — resumo das invariantes
+## 13. Segurança — resumo das invariantes
 
 1. Segredos nunca são logados, expostos ou retornados sem mascaramento; revelar
    key completa exige autenticação admin.
@@ -307,3 +376,8 @@ Requisição → POST /v1/chat/completions
 5. Endpoints admin de escrita exigem sessão do dashboard ou key de agente;
    leitura é pública e sem segredos.
 6. Só um agente detém o papel aux-tasks (garantido pelo banco).
+7. Nunca chamar um modelo cuja janela não comporta o prompt; rotas virtuais só
+   usam janela catalogada ≥ 64k; janela nunca é deduzida, só documentada ou
+   descoberta pelo teste ativo.
+8. Nunca rotear para modelo só de código nem para classificador de segurança:
+   agentes e serviços precisam de texto (seção 7).

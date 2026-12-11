@@ -9,6 +9,7 @@ import { selectedSubscriptionPlan, selectedSubscriptionPlanName, subscriptionPla
 import { modelIdsForCostClass, allModelIdsForCostClass, nextAgentModelsForToggle, type CostClass } from './agentModelGroups';
 import { agentClientBaseUrl, hermesAgentConfig } from './agentClientConfigs';
 import { generateStrongPassword } from './passwordGenerator';
+import brandSymbolUrl from './assets/brand/symbol.png';
 
 type ProviderHealth = { provider: string; model_id: string; tier: number; status: string; http_code: number | null; latency_ms: number | null; error_message: string | null; checked_at: string | null; };
 type RouteEvent = { route_id: number; request_id: string; model_id: string | null; required_capability: string; status: string; error_type: string | null; created_at: string | null; total_tokens: number | null; cost: number; reference_cost: number | null; agent: string | null; demand: string | null; prompt_preview: string | null; messages_dropped: number | null; context_window: number | null; context_budget: number | null; context_action: 'none' | 'summarized' | 'truncated' | 'rejected' | null; context_candidates_skipped: number; };
@@ -272,20 +273,16 @@ function deepClone<T>(value: T): T {
 }
 
 function Logo({ size = 26 }: { size?: number }) {
-  // ForgeRouter mark: three model routes forged into one endpoint.
-  const gradId = useId();
+  // ForgeRouter Brand v3 mark: hexagonal three-way routing emblem.
   return (
-    <svg width={size} height={size} viewBox="0 0 64 64" aria-label="ForgeRouter">
-      <defs><linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#8b5cf6" /><stop offset="1" stopColor="#2dd4bf" /></linearGradient></defs>
-      <rect x="2" y="2" width="60" height="60" rx="14" fill="#0c0c0f" stroke={`url(#${gradId})`} strokeWidth="2.5" />
-      <path d="M14 20H26C34 20 34 32 42 32H50" fill="none" stroke={`url(#${gradId})`} strokeWidth="4" strokeLinecap="round" />
-      <path d="M14 32H50" fill="none" stroke={`url(#${gradId})`} strokeWidth="4" strokeLinecap="round" opacity=".85" />
-      <path d="M14 44H26C34 44 34 32 42 32" fill="none" stroke={`url(#${gradId})`} strokeWidth="4" strokeLinecap="round" opacity=".7" />
-      <circle cx="14" cy="20" r="3.5" fill="#8b5cf6" />
-      <circle cx="14" cy="32" r="3.5" fill="#a78bfa" />
-      <circle cx="14" cy="44" r="3.5" fill="#c4b5fd" />
-      <circle cx="50" cy="32" r="4.5" fill="#2dd4bf" />
-    </svg>
+    <img
+      src={brandSymbolUrl}
+      width={size}
+      height={size}
+      alt="ForgeRouter"
+      className="brandMark"
+      decoding="async"
+    />
   );
 }
 

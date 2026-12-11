@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import ReCAPTCHA from 'react-google-recaptcha';
 import * as Select from '@radix-ui/react-select';
-import { Activity, AlertTriangle, ArrowLeft, AudioLines, Ban, Bot, Boxes, Brain, Check, CheckCircle2, CheckCheck, ChevronDown, ChevronUp, Code, Copy, CopyPlus, DollarSign, ExternalLink, Eye, EyeOff, HeartPulse, ImagePlus, Info, KeyRound, Layers, LayoutDashboard, Link2, Loader2, LogOut, MessageSquare, Monitor, Moon, Network, PanelLeftClose, PanelLeftOpen, Pause, Pencil, Plus, Power, PowerOff, RefreshCw, Route, Save, Scissors, Send, ShieldCheck, Shuffle, SignalHigh, SignalLow, SignalMedium, SlidersHorizontal, Sun, Terminal, Trash2, Type, User, UsersRound, Wrench, X } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowLeft, AudioLines, Ban, Bot, Boxes, Brain, Check, CheckCircle2, CheckCheck, ChevronDown, ChevronUp, Code, Copy, CopyPlus, DollarSign, ExternalLink, Eye, EyeOff, HeartPulse, ImagePlus, Info, KeyRound, Layers, LayoutDashboard, Link2, Loader2, LogOut, Menu, MessageSquare, Monitor, Moon, Network, PanelLeftClose, PanelLeftOpen, Pause, Pencil, Plus, Power, PowerOff, RefreshCw, Route, Save, Scissors, Send, ShieldCheck, Shuffle, SignalHigh, SignalLow, SignalMedium, SlidersHorizontal, Sun, Terminal, Trash2, Type, User, UsersRound, Wrench, X } from 'lucide-react';
 import './style.css';
 import { selectedSubscriptionPlan, selectedSubscriptionPlanName, subscriptionPlanAuthUrl } from './subscriptionPlans';
 import { modelIdsForCostClass, allModelIdsForCostClass, nextAgentModelsForToggle, type CostClass } from './agentModelGroups';
@@ -272,13 +272,14 @@ function deepClone<T>(value: T): T {
 
 function Logo({ size = 26 }: { size?: number }) {
   // ForgeRouter mark: three model routes forged into one endpoint.
+  const gradId = useId();
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-label="ForgeRouter">
-      <defs><linearGradient id="frg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#8b5cf6" /><stop offset="1" stopColor="#2dd4bf" /></linearGradient></defs>
-      <rect x="2" y="2" width="60" height="60" rx="14" fill="#0c0c0f" stroke="url(#frg)" strokeWidth="2.5" />
-      <path d="M14 20H26C34 20 34 32 42 32H50" fill="none" stroke="url(#frg)" strokeWidth="4" strokeLinecap="round" />
-      <path d="M14 32H50" fill="none" stroke="url(#frg)" strokeWidth="4" strokeLinecap="round" opacity=".85" />
-      <path d="M14 44H26C34 44 34 32 42 32" fill="none" stroke="url(#frg)" strokeWidth="4" strokeLinecap="round" opacity=".7" />
+      <defs><linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#8b5cf6" /><stop offset="1" stopColor="#2dd4bf" /></linearGradient></defs>
+      <rect x="2" y="2" width="60" height="60" rx="14" fill="#0c0c0f" stroke={`url(#${gradId})`} strokeWidth="2.5" />
+      <path d="M14 20H26C34 20 34 32 42 32H50" fill="none" stroke={`url(#${gradId})`} strokeWidth="4" strokeLinecap="round" />
+      <path d="M14 32H50" fill="none" stroke={`url(#${gradId})`} strokeWidth="4" strokeLinecap="round" opacity=".85" />
+      <path d="M14 44H26C34 44 34 32 42 32" fill="none" stroke={`url(#${gradId})`} strokeWidth="4" strokeLinecap="round" opacity=".7" />
       <circle cx="14" cy="20" r="3.5" fill="#8b5cf6" />
       <circle cx="14" cy="32" r="3.5" fill="#a78bfa" />
       <circle cx="14" cy="44" r="3.5" fill="#c4b5fd" />
@@ -1614,12 +1615,22 @@ function App() {
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(localStorage.getItem('proxyrouter_sidebar') === 'collapsed');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const editorRef = useRef<HTMLElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const plusRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileNavOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileNavOpen]);
 
   function toggleSidebar() {
     setSidebarCollapsed((prev) => {
@@ -1631,6 +1642,7 @@ function App() {
   // Status/error banners are contextual to the screen where the action ran —
   // navigating away dismisses them instead of leaking onto every other page.
   function navigateTo(target: Page) {
+    setMobileNavOpen(false);
     if (target === page) return;
     setScanStatus(null);
     setError(null);
@@ -2804,11 +2816,33 @@ function App() {
     );
   }
 
+  const sidebarCompact = sidebarCollapsed && !mobileNavOpen;
+  const activePageLabel = PAGES.find((item) => item.id === page)?.label ?? 'ForgeRouter';
+
   return (
     <div className="appShell">
-      <aside className={`sidebar${sidebarCollapsed ? ' collapsed' : ''}`}>
+      <header className="mobileHeader">
+        <div className="mobileHeaderLeft">
+          <button
+            type="button"
+            className="iconButton mobileMenuBtn"
+            onClick={() => setMobileNavOpen(true)}
+            aria-label="Open navigation menu"
+            aria-expanded={mobileNavOpen}
+          >
+            <Menu size={18} />
+          </button>
+          <span className="mobileBrand">
+            <Logo size={24} />
+            <strong>ForgeRouter</strong>
+          </span>
+        </div>
+        <span className="mobilePageLabel">{activePageLabel}</span>
+      </header>
+      {mobileNavOpen && <div className="mobileBackdrop" aria-hidden="true" onClick={() => setMobileNavOpen(false)} />}
+      <aside className={`sidebar${sidebarCompact ? ' collapsed' : ''}${mobileNavOpen ? ' mobileOpen' : ''}`}>
         <div className="sbHeader">
-          {sidebarCollapsed ? (
+          {sidebarCompact ? (
             // Icon-rail mode: the logo itself is the expand trigger — hover
             // swaps the mark for the expand icon, same affordance as the
             // dedicated collapse button in expanded mode below.
@@ -2826,8 +2860,11 @@ function App() {
                   <strong>ForgeRouter</strong>
                 </span>
               </span>
-              <button className="iconButton collapseBtn" title="Collapse sidebar" onClick={toggleSidebar}>
+              <button type="button" className="iconButton collapseBtn" title="Collapse sidebar" aria-label="Collapse sidebar" onClick={toggleSidebar}>
                 <PanelLeftClose size={15} />
+              </button>
+              <button type="button" className="iconButton mobileCloseBtn" title="Close menu" aria-label="Close navigation menu" onClick={() => setMobileNavOpen(false)}>
+                <X size={16} />
               </button>
             </>
           )}
@@ -2838,7 +2875,7 @@ function App() {
             if (!visibleItems.length) return null;
             return (
               <div key={section} className="navGroup">
-                {!sidebarCollapsed && <p className="navSection">{section}</p>}
+                {!sidebarCompact && <p className="navSection">{section}</p>}
                 {visibleItems.map((item) => {
                   const locked = section !== 'Administration' && item.id !== 'agents' && dataLoaded && !agents.length;
                   return (
@@ -2848,7 +2885,7 @@ function App() {
                       disabled={locked}
                       title={locked ? 'Register an agent first' : item.label}
                       onClick={() => navigateTo(item.id)}
-                    >{item.icon}{!sidebarCollapsed && item.label}</button>
+                    >{item.icon}{!sidebarCompact && item.label}</button>
                   );
                 })}
               </div>
@@ -2862,7 +2899,7 @@ function App() {
             onUserUpdated={(user) => setAuthUser(user)}
             themePref={themePref}
             onThemeChange={setThemePref}
-            collapsed={sidebarCollapsed}
+            collapsed={sidebarCompact}
             autoRefresh={autoRefresh}
             onToggleAutoRefresh={toggleAutoRefresh}
             onLogout={() => void logout()}

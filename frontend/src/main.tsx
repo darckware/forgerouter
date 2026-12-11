@@ -286,6 +286,23 @@ function Logo({ size = 26 }: { size?: number }) {
   );
 }
 
+/** Two-line brand lockup matching CoreTI's sidebar/header convention:
+ * hexagonal mark + ForgeRouter wordmark + AI MODEL ROUTING & ORCHESTRATION tagline. */
+function BrandLockup({ size = 'md', stacked = false }: { size?: 'sm' | 'md' | 'lg'; stacked?: boolean }) {
+  const iconSize = size === 'sm' ? 28 : size === 'lg' ? 40 : 30;
+  return (
+    <span className={`brandLockup brandLockup-${size}${stacked ? ' stacked' : ''}`}>
+      <Logo size={iconSize} />
+      <span className="brandText">
+        <strong className="brandWordmark">
+          <span>Forge</span><span className="brandWordmarkAccent">Router</span>
+        </strong>
+        <span className="brandTagline">AI MODEL ROUTING &amp; ORCHESTRATION</span>
+      </span>
+    </span>
+  );
+}
+
 type PermFlags = { can_view: boolean; can_query: boolean; can_write: boolean; can_delete: boolean };
 type AuthUser = {
   username: string;
@@ -446,7 +463,7 @@ function AuthLayout({ children }: { children: React.ReactNode }) {
       <AuthBackdrop />
       <div className="authColumns">
         <div className="authBrandPanel">
-          <div className="authBrand"><Logo size={38} /><span><p className="eyebrow">LLM Gateway</p><strong>ForgeRouter</strong></span></div>
+          <div className="authBrand"><BrandLockup size="lg" /></div>
           <div className="authHero">
             <p className="authBadge"><span className="badgeDot" />LLM routing control plane</p>
             <h1>Route every request to the best available model.</h1>
@@ -516,7 +533,7 @@ function LoginScreen({ onLogin }: { onLogin: (token: string, user: AuthUser, pas
   return (
     <AuthLayout>
       <div className="authCard glass">
-        <div className="authCardBrand"><Logo size={44} /><strong>ForgeRouter</strong></div>
+        <div className="authCardBrand"><BrandLockup size="lg" stacked /></div>
         <h2>Welcome back</h2>
         <p className="muted authSub">Sign in to the routing dashboard</p>
         {error && <div className="alert">{error}</div>}
@@ -592,7 +609,7 @@ function ChangeCredentialsScreen({ token, username, initialPassword, onDone }: {
   return (
     <AuthLayout>
       <div className="authCard glass">
-        <div className="authCardBrand"><Logo size={44} /><strong>ForgeRouter</strong></div>
+        <div className="authCardBrand"><BrandLockup size="lg" stacked /></div>
         <h2>First access — change your login</h2>
         <p className="muted authHint">The default credentials must be replaced before using the dashboard.</p>
         {error && <div className="alert">{error}</div>}
@@ -2939,8 +2956,7 @@ function App() {
             <Menu size={18} />
           </button>
           <span className="mobileBrand">
-            <Logo size={24} />
-            <strong>ForgeRouter</strong>
+            <BrandLockup size="sm" />
           </span>
         </div>
         <span className="mobilePageLabel">{activePageLabel}</span>
@@ -2960,11 +2976,7 @@ function App() {
           ) : (
             <>
               <span className="brandRow">
-                <Logo size={28} />
-                <span>
-                  <p className="eyebrow">LLM Gateway</p>
-                  <strong>ForgeRouter</strong>
-                </span>
+                <BrandLockup size="md" />
               </span>
               <button type="button" className="iconButton collapseBtn" title="Collapse sidebar" aria-label="Collapse sidebar" onClick={toggleSidebar}>
                 <PanelLeftClose size={15} />

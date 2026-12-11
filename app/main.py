@@ -2199,6 +2199,7 @@ class UserCreatePayload(BaseModel):
     is_admin: bool = False
     profile_id: int | None = None
     avatar_data_url: str | None = None
+    must_change_password: bool = True
 
 
 class UserUpdatePayload(BaseModel):
@@ -2212,6 +2213,7 @@ class UserUpdatePayload(BaseModel):
     email: str | None = None
     # None = not sent; empty string = remove the photo.
     avatar_data_url: str | None = None
+    must_change_password: bool | None = None
 
 
 class ProfilePermissionPayload(BaseModel):
@@ -2259,6 +2261,7 @@ def auth_users_create(payload: UserCreatePayload, request: Request):
     user_id = create_user(
         username, payload.password, payload.full_name.strip() or None,
         payload.is_admin, payload.profile_id, payload.avatar_data_url or None, email or None,
+        must_change_password=payload.must_change_password,
     )
     return {"user_id": user_id, "username": username}
 
@@ -2281,6 +2284,8 @@ def auth_users_update(user_id: int, payload: UserUpdatePayload, request: Request
         fields["is_admin"] = payload.is_admin
     if payload.is_active is not None:
         fields["is_active"] = payload.is_active
+    if payload.must_change_password is not None:
+        fields["must_change_password"] = payload.must_change_password
     if payload.clear_profile:
         fields["profile_id"] = None
     elif payload.profile_id is not None:

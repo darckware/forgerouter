@@ -496,6 +496,20 @@ label.check input{width:auto;cursor:pointer}
 .modelPickerBtn{max-width:100%}
 .agentSelectTrigger{max-width:100%}
 
+/* User password field with show/hide, generate strong password & copy */
+.formField{display:flex;flex-direction:column;gap:6px;color:var(--muted);font-size:13px}
+.passwordField{display:flex;gap:8px;align-items:stretch}
+.passwordInputWrap{position:relative;flex:1;min-width:0;display:flex;align-items:center}
+.passwordInputWrap input{width:100%;padding-right:38px}
+.passwordInputWrap .inputEye{position:absolute;right:4px;background:transparent;border:0;color:var(--faint);cursor:pointer;display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:6px}
+.passwordInputWrap .inputEye:hover{color:var(--text)}
+.passwordFieldActions{display:flex;gap:6px;flex-shrink:0}
+.passwordGenBtn{padding:9px 12px;font-size:13px;white-space:nowrap}
+.passwordCopyBtn{width:38px;justify-content:center;padding:0}
+.userFormActions{justify-content:space-between;align-items:flex-end;gap:14px}
+.formChecks{display:flex;flex-direction:column;gap:8px}
+.formButtons{display:flex;gap:10px;align-items:center;margin-left:auto}
+
 @media(max-width:1023px){
   .appShell{display:block;min-height:100dvh}
   .mobileHeader{
@@ -646,6 +660,13 @@ label.check input{width:auto;cursor:pointer}
 
   .modalOverlay{padding:12px}
   .modalCard{padding:18px;border-radius:16px}
+  .passwordField{flex-direction:column}
+  .passwordFieldActions{width:100%}
+  .passwordGenBtn{flex:1;justify-content:center}
+  .passwordCopyBtn{width:42px;min-height:38px}
+  .userFormActions{flex-direction:column;align-items:stretch}
+  .formButtons{width:100%;margin-left:0}
+  .formButtons .button{flex:1;justify-content:center}
 }
 
 @media(prefers-reduced-motion:reduce){

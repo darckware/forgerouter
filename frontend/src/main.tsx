@@ -8,6 +8,7 @@ import './style.css';
 import { selectedSubscriptionPlan, selectedSubscriptionPlanName, subscriptionPlanAuthUrl } from './subscriptionPlans';
 import { modelIdsForCostClass, allModelIdsForCostClass, nextAgentModelsForToggle, type CostClass } from './agentModelGroups';
 import { agentClientBaseUrl, hermesAgentConfig } from './agentClientConfigs';
+import { generateStrongPassword } from './passwordGenerator';
 
 type ProviderHealth = { provider: string; model_id: string; tier: number; status: string; http_code: number | null; latency_ms: number | null; error_message: string | null; checked_at: string | null; };
 type RouteEvent = { route_id: number; request_id: string; model_id: string | null; required_capability: string; status: string; error_type: string | null; created_at: string | null; total_tokens: number | null; cost: number; reference_cost: number | null; agent: string | null; demand: string | null; prompt_preview: string | null; messages_dropped: number | null; context_window: number | null; context_budget: number | null; context_action: 'none' | 'summarized' | 'truncated' | 'rejected' | null; context_candidates_skipped: number; };
@@ -1024,15 +1025,19 @@ function UserSettingsMenu({ authUser, fetchJson, onUserUpdated, themePref, onThe
 }
 
 /** Users administration — ForgeHub's Users page process: admin-only CRUD,
- * new users always start with a forced password change, last active admin
+ * configurable forced password change on next sign-in, last active admin
  * can't be demoted/deactivated/deleted (also enforced server-side). */
 function UsersAdminPage({ fetchJson, currentUsername }: { fetchJson: FetchJson; currentUsername: string }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [profiles, setProfiles] = useState<AdminProfile[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<AdminUser | 'new' | null>(null);
-  const [form, setForm] = useState({ username: '', full_name: '', email: '', password: '', is_admin: false, is_active: true, profile_id: '' });
+  const [form, setForm] = useState({ username: '', full_name: '', email: '', password: '', is_admin: false, is_active: true, must_change_password: true, profile_id: '' });
   const [avatar, setAvatar] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const [passwordCopied, setPasswordCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+  const passwordInputId = useId();
   const [pending, setPending] = useState(false);
 
   async function load() {
@@ -1048,9 +1053,11 @@ function UsersAdminPage({ fetchJson, currentUsername }: { fetchJson: FetchJson; 
 
   function openEditor(target: AdminUser | 'new') {
     setError(null);
+    setShowPassword(false);
+    setPasswordCopied(false);
     setEditing(target);
     if (target === 'new') {
-      setForm({ username: '', full_name: '', email: '', password: '', is_admin: false, is_active: true, profile_id: '' });
+      setForm({ username: '', full_name: '', email: '', password: '', is_admin: false, is_active: true, must_change_password: true, profile_id: '' });
       setAvatar(null);
     } else {
       setForm({
@@ -1060,9 +1067,40 @@ function UsersAdminPage({ fetchJson, currentUsername }: { fetchJson: FetchJson; 
         password: '',
         is_admin: target.is_admin,
         is_active: target.is_active,
+        must_change_password: target.must_change_password,
         profile_id: target.profile_id ? String(target.profile_id) : '',
       });
       setAvatar(target.avatar_data_url);
+    }
+  }
+
+  function clearCopyTimer() {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }
+
+  function handleGeneratePassword() {
+    clearCopyTimer();
+    const generated = generateStrongPassword(16);
+    setForm((f) => ({ ...f, password: generated }));
+    setShowPassword(true);
+    setPasswordCopied(false);
+  }
+
+  async function handleCopyPassword() {
+    if (!form.password) return;
+    clearCopyTimer();
+    const ok = await copyText(form.password);
+    if (ok) {
+      setPasswordCopied(true);
+      copyTimerRef.current = window.setTimeout(() => {
+        setPasswordCopied(false);
+        copyTimerRef.current = null;
+      }, 1800);
+    } else {
+      setError('Could not copy password to clipboard');
     }
   }
 
@@ -1080,6 +1118,7 @@ function UsersAdminPage({ fetchJson, currentUsername }: { fetchJson: FetchJson; 
             full_name: form.full_name,
             email: form.email,
             is_admin: form.is_admin,
+            must_change_password: form.must_change_password,
             profile_id: form.profile_id ? Number(form.profile_id) : null,
             avatar_data_url: avatar,
           }),
@@ -1091,6 +1130,7 @@ function UsersAdminPage({ fetchJson, currentUsername }: { fetchJson: FetchJson; 
           email: form.email,
           is_admin: form.is_admin,
           is_active: form.is_active,
+          must_change_password: form.must_change_password,
           avatar_data_url: avatar ?? '',
         };
         if (form.password) body.password = form.password;
@@ -1099,6 +1139,8 @@ function UsersAdminPage({ fetchJson, currentUsername }: { fetchJson: FetchJson; 
         await fetchJson(`/auth/users/${editing.user_id}`, { method: 'PATCH', body: JSON.stringify(body) });
       }
       setEditing(null);
+      setShowPassword(false);
+      setPasswordCopied(false);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save user');
@@ -1123,7 +1165,7 @@ function UsersAdminPage({ fetchJson, currentUsername }: { fetchJson: FetchJson; 
       <header className="pageHeader">
         <div>
           <h1>Users</h1>
-          <p className="subtitle">Dashboard accounts. New users must change their password on first sign-in; access is granted via profiles unless the user is an administrator.</p>
+          <p className="subtitle">Dashboard accounts. Access is granted via profiles unless the user is an administrator.</p>
         </div>
         <div className="actions">
           <button className="button" onClick={() => openEditor('new')}><Plus size={15} /> New user</button>
@@ -1140,9 +1182,51 @@ function UsersAdminPage({ fetchJson, currentUsername }: { fetchJson: FetchJson; 
               <label>Username<input value={form.username} onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))} /></label>
               <label>Full name<input value={form.full_name} onChange={(e) => setForm((f) => ({ ...f, full_name: e.target.value }))} /></label>
               <label>E-mail<input type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} placeholder="user@example.com" /></label>
-              <label>{editing === 'new' ? 'Password' : 'New password (blank = keep current)'}
-                <input type="password" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} placeholder={editing === 'new' ? 'min. 4 characters' : ''} />
-              </label>
+              <div className="formField">
+                <label htmlFor={passwordInputId}>{editing === 'new' ? 'Password' : 'New password (blank = keep current)'}</label>
+                <div className="passwordField">
+                  <div className="passwordInputWrap">
+                    <input
+                      id={passwordInputId}
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      className={showPassword ? 'mono' : undefined}
+                      value={form.password}
+                      onChange={(e) => { setForm((f) => ({ ...f, password: e.target.value })); setPasswordCopied(false); }}
+                      placeholder={editing === 'new' ? 'min. 4 characters' : ''}
+                    />
+                    <button
+                      type="button"
+                      className="inputEye"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                      onClick={() => setShowPassword((v) => !v)}
+                    >
+                      {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
+                  <div className="passwordFieldActions">
+                    <button
+                      type="button"
+                      className="button secondary passwordGenBtn"
+                      title="Generate strong 16-character password"
+                      onClick={handleGeneratePassword}
+                    >
+                      <Shuffle size={14} /> Generate
+                    </button>
+                    <button
+                      type="button"
+                      className="iconButton passwordCopyBtn"
+                      disabled={!form.password}
+                      title={passwordCopied ? 'Copied!' : 'Copy password'}
+                      aria-label={passwordCopied ? 'Password copied' : 'Copy password'}
+                      onClick={() => void handleCopyPassword()}
+                    >
+                      {passwordCopied ? <Check size={14} /> : <Copy size={14} />}
+                    </button>
+                  </div>
+                </div>
+              </div>
               <label>Access profile
                 <select className="chip select big" value={form.profile_id} onChange={(e) => setForm((f) => ({ ...f, profile_id: e.target.value }))}>
                   <option value="">— none —</option>
@@ -1150,16 +1234,41 @@ function UsersAdminPage({ fetchJson, currentUsername }: { fetchJson: FetchJson; 
                 </select>
               </label>
             </div>
-            <div className="formActions">
-              <label className="check"><input type="checkbox" checked={form.is_admin} onChange={(e) => setForm((f) => ({ ...f, is_admin: e.target.checked }))} />Administrator (bypasses profiles)</label>
-              {editing !== 'new' && (
-                <label className="check"><input type="checkbox" checked={form.is_active} onChange={(e) => setForm((f) => ({ ...f, is_active: e.target.checked }))} />Active</label>
-              )}
-              <span className="spacer" />
-              <button className="button secondary" onClick={() => setEditing(null)}>Cancel</button>
-              <button className="button" disabled={pending || !form.username.trim() || (editing === 'new' && form.password.length < 4)} onClick={() => void save()}>
-                {pending ? <Loader2 size={15} className="spin" /> : <Save size={15} />} Save
-              </button>
+            <div className="formActions userFormActions">
+              <div className="formChecks">
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={form.must_change_password}
+                    onChange={(e) => setForm((f) => ({ ...f, must_change_password: e.target.checked }))}
+                  />
+                  Require password change on next login
+                </label>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={form.is_admin}
+                    onChange={(e) => setForm((f) => ({ ...f, is_admin: e.target.checked }))}
+                  />
+                  Administrator (bypasses profiles)
+                </label>
+                {editing !== 'new' && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={form.is_active}
+                      onChange={(e) => setForm((f) => ({ ...f, is_active: e.target.checked }))}
+                    />
+                    Active
+                  </label>
+                )}
+              </div>
+              <div className="formButtons">
+                <button type="button" className="button secondary" onClick={() => { setEditing(null); setShowPassword(false); setPasswordCopied(false); }}>Cancel</button>
+                <button type="button" className="button" disabled={pending || !form.username.trim() || (editing === 'new' && form.password.length < 4)} onClick={() => void save()}>
+                  {pending ? <Loader2 size={15} className="spin" /> : <Save size={15} />} Save
+                </button>
+              </div>
             </div>
           </div>
         </section>

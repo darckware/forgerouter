@@ -1796,15 +1796,16 @@ def list_users() -> list[dict[str, Any]]:
 def create_user(
     username: str, password: str, full_name: str | None, is_admin: bool,
     profile_id: int | None, avatar_data_url: str | None = None, email: str | None = None,
+    must_change_password: bool = True,
 ) -> int:
-    """New users always start with must_change_password so the assigned
-    password never outlives first login — same policy as the seeded admin."""
+    """Create a dashboard user. Defaults to requiring a password change on first login
+    unless explicitly disabled by an administrator."""
     with db_connect() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO ai_router.users (username, password_hash, must_change_password, full_name, is_admin, profile_id, avatar_data_url, email)"
-                " VALUES (%s, %s, true, %s, %s, %s, %s, %s) RETURNING user_id",
-                (username, hash_password(password), full_name, is_admin, profile_id, avatar_data_url, email),
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING user_id",
+                (username, hash_password(password), bool(must_change_password), full_name, is_admin, profile_id, avatar_data_url, email),
             )
             user_id = cur.fetchone()[0]
         conn.commit()
@@ -1812,15 +1813,22 @@ def create_user(
 
 
 def update_user(user_id: int, fields: dict[str, Any]) -> bool:
-    """Partial update. `password` is hashed and re-arms must_change_password."""
-    allowed = {"username", "full_name", "is_admin", "is_active", "profile_id", "avatar_data_url", "email"}
+    """Partial update. Changing `password` defaults to re-arming must_change_password
+    unless `must_change_password` is explicitly provided in `fields`."""
+    allowed = {"username", "full_name", "is_admin", "is_active", "profile_id", "avatar_data_url", "email", "must_change_password"}
     sets: list[str] = []
     values: list[Any] = []
+    has_explicit_mcp = fields.get("must_change_password") is not None
     for key, value in fields.items():
         if key == "password":
             sets.append("password_hash = %s")
             values.append(hash_password(value))
-            sets.append("must_change_password = true")
+            if not has_explicit_mcp:
+                sets.append("must_change_password = true")
+        elif key == "must_change_password":
+            if value is not None:
+                sets.append("must_change_password = %s")
+                values.append(bool(value))
         elif key in allowed:
             sets.append(f"{key} = %s")
             values.append(value)

@@ -10,7 +10,6 @@ import { modelIdsForCostClass, allModelIdsForCostClass, nextAgentModelsForToggle
 import { agentClientBaseUrl, hermesAgentConfig } from './agentClientConfigs';
 import { generateStrongPassword } from './passwordGenerator';
 import brandSymbolUrl from './assets/brand/symbol.png';
-import loginBgDarkUrl from './assets/brand/login-dark.svg';
 
 type ProviderHealth = { provider: string; model_id: string; tier: number; status: string; http_code: number | null; latency_ms: number | null; error_message: string | null; checked_at: string | null; };
 type RouteEvent = { route_id: number; request_id: string; model_id: string | null; required_capability: string; status: string; error_type: string | null; created_at: string | null; total_tokens: number | null; cost: number; reference_cost: number | null; agent: string | null; demand: string | null; prompt_preview: string | null; messages_dropped: number | null; context_window: number | null; context_budget: number | null; context_action: 'none' | 'summarized' | 'truncated' | 'rejected' | null; context_candidates_skipped: number; };
@@ -349,71 +348,80 @@ const AUTH_RISERS = Array.from({ length: 16 }, (_, i) => ({
   delay: (i * 1.9) % 9,
 }));
 
-/** Routing graph: provider nodes → relays → router hub → one endpoint.
- * Pulses travel the edges via SMIL animateMotion (no JS animation lib). */
-function RouteGraph() {
-  const nodes = {
-    providers: [
-      { x: 180, y: 240 },
-      { x: 180, y: 380 },
-      { x: 180, y: 520 },
-      { x: 180, y: 660 },
-    ],
-    relays: [
-      { x: 520, y: 310 },
-      { x: 520, y: 590 },
-    ],
-    hub: { x: 780, y: 450 },
-    endpoint: { x: 1180, y: 450 },
-  };
-  const edges: Array<[{ x: number; y: number }, { x: number; y: number }]> = [
-    [nodes.providers[0], nodes.relays[0]],
-    [nodes.providers[1], nodes.relays[0]],
-    [nodes.providers[2], nodes.relays[1]],
-    [nodes.providers[3], nodes.relays[1]],
-    [nodes.relays[0], nodes.hub],
-    [nodes.relays[1], nodes.hub],
-    [nodes.hub, nodes.endpoint],
-  ];
-  const pulses = [
-    { edge: edges[0], dur: 3.6, begin: 0 },
-    { edge: edges[2], dur: 4.2, begin: 1.3 },
-    { edge: edges[3], dur: 3.2, begin: 2.6 },
-    { edge: edges[4], dur: 2.8, begin: 0.8 },
-    { edge: edges[5], dur: 3.0, begin: 2.0 },
-  ];
+const LOGIN_ROUTE_LANES = [
+  { y: 240, inDur: 3.4, inDelay: 0.0, outDur: 3.2, outDelay: 0.9, outColor: '#67e8f9' },
+  { y: 390, inDur: 3.8, inDelay: 1.1, outDur: 3.0, outDelay: 0.2, outColor: '#38bdf8' },
+  { y: 540, inDur: 2.9, inDelay: 0.5, outDur: 2.7, outDelay: 1.4, outColor: '#a78bfa' },
+  { y: 690, inDur: 3.6, inDelay: 1.8, outDur: 3.3, outDelay: 0.6, outColor: '#60a5fa' },
+  { y: 840, inDur: 4.0, inDelay: 0.8, outDur: 3.5, outDelay: 1.7, outColor: '#fbbf24' },
+] as const;
+
+/** Animated Brand v3.2 routing backdrop (exact Login_Dark.svg geometry + live
+ * SMIL data-packet pulses, flowing route energy, and breathing router hub). */
+function LoginRouteBackdrop() {
+  const uid = useId();
+  const glowId = `${uid}-glow`;
+  const lineId = `${uid}-line`;
+  const accentId = `${uid}-accent`;
+  const dotsId = `${uid}-dots`;
   return (
-    <svg className="authGraph" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      {edges.map(([a, b], i) => (
-        <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="rgba(167,139,250,0.16)" strokeWidth={i === 6 ? 2 : 1} />
-      ))}
-      {nodes.providers.map((n, i) => (
-        <circle key={i} cx={n.x} cy={n.y} r={4} fill="rgba(167,139,250,0.45)" />
-      ))}
-      {nodes.relays.map((n, i) => (
-        <circle key={i} cx={n.x} cy={n.y} r={3.5} fill="rgba(139,92,246,0.4)" />
-      ))}
-      {/* Router hub: breathing violet ring (the Logo's forge point) */}
-      <circle cx={nodes.hub.x} cy={nodes.hub.y} r={9} fill="none" stroke="rgba(139,92,246,0.55)" strokeWidth={1.5}>
-        <animate attributeName="r" values="8;11;8" dur="4s" repeatCount="indefinite" />
-        <animate attributeName="opacity" values="0.5;1;0.5" dur="4s" repeatCount="indefinite" />
-      </circle>
-      {/* Single endpoint: teal ring, the one API every route converges to */}
-      <circle cx={nodes.endpoint.x} cy={nodes.endpoint.y} r={7} fill="none" stroke="rgba(45,212,191,0.6)" strokeWidth={1.5}>
-        <animate attributeName="opacity" values="0.4;1;0.4" dur="3s" repeatCount="indefinite" />
-      </circle>
-      <circle cx={nodes.endpoint.x} cy={nodes.endpoint.y} r={3} fill="rgba(45,212,191,0.7)" />
-      {pulses.map(({ edge: [a, b], dur, begin }, i) => (
-        <circle key={i} r={3} fill="#a78bfa" style={{ filter: 'drop-shadow(0 0 4px rgba(167,139,250,0.9))' }}>
-          <animateMotion dur={`${dur}s`} begin={`${begin}s`} repeatCount="indefinite" path={`M${a.x} ${a.y} L${b.x} ${b.y}`} />
-          <animate attributeName="opacity" values="0;1;1;0" dur={`${dur}s`} begin={`${begin}s`} repeatCount="indefinite" />
-        </circle>
-      ))}
-      {/* Hub → endpoint carries the answer: teal pulse, slightly faster */}
-      <circle r={3.5} fill="#2dd4bf" style={{ filter: 'drop-shadow(0 0 5px rgba(45,212,191,0.9))' }}>
-        <animateMotion dur="2.4s" repeatCount="indefinite" path={`M${nodes.hub.x} ${nodes.hub.y} L${nodes.endpoint.x} ${nodes.endpoint.y}`} />
-        <animate attributeName="opacity" values="0;1;1;0" dur="2.4s" repeatCount="indefinite" />
-      </circle>
+    <svg className="authBgArt" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <defs>
+        <radialGradient id={glowId}>
+          <stop stopColor="#06B6D4" stopOpacity=".24" />
+          <stop offset="1" stopColor="#0B1020" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id={lineId}>
+          <stop stopColor="#06B6D4" />
+          <stop offset="1" stopColor="#2563EB" />
+        </linearGradient>
+        <linearGradient id={accentId}>
+          <stop stopColor="#06B6D4" />
+          <stop offset=".55" stopColor="#2563EB" />
+          <stop offset="1" stopColor="#7C3AED" />
+        </linearGradient>
+        <pattern id={dotsId} width="36" height="36" patternUnits="userSpaceOnUse">
+          <circle cx="2" cy="2" r="1" fill="#A5B4FC" opacity=".16" />
+        </pattern>
+      </defs>
+      <rect width="1920" height="1080" fill="#0B1020" />
+      <rect width="1080" height="1080" fill={`url(#${dotsId})`} />
+      <ellipse className="authHubGlow" cx="510" cy="540" rx="680" ry="650" fill={`url(#${glowId})`} />
+
+      {LOGIN_ROUTE_LANES.map((lane) => {
+        const inPath = `M100 ${lane.y} H280 Q350 ${lane.y} 410 540 H510`;
+        const outPath = `M510 540 H610 Q690 ${lane.y} 760 ${lane.y} H920`;
+        return (
+          <g key={lane.y}>
+            {/* Base v3.2 vector paths */}
+            <path d={inPath} fill="none" stroke={`url(#${lineId})`} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" opacity=".55" />
+            <path d={outPath} fill="none" stroke={`url(#${accentId})`} strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" opacity=".55" />
+            {/* Animated flowing energy dash overlay */}
+            <path className="authRouteFlow" d={inPath} fill="none" stroke="#67e8f9" strokeWidth="2.5" strokeLinecap="round" />
+            <path className="authRouteFlow out" d={outPath} fill="none" stroke={lane.outColor} strokeWidth="2.5" strokeLinecap="round" />
+            {/* Input & output nodes */}
+            <circle cx="100" cy={lane.y} r="12" fill="#111827" stroke="#06B6D4" strokeWidth="3" />
+            <circle cx="920" cy={lane.y} r="12" fill="#111827" stroke="#06B6D4" strokeWidth="3" />
+            <circle className="authNodePulse" cx="920" cy={lane.y} r="12" fill="none" stroke={lane.outColor} strokeWidth="2" />
+            <path d={`M895 ${lane.y - 12} L920 ${lane.y} L895 ${lane.y + 12}`} fill="none" stroke={`url(#${accentId})`} strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" opacity=".68" />
+            {/* Live routed request packet: input node → ForgeRouter hub */}
+            <circle className="authPacket" r="5" fill="#67e8f9" style={{ filter: 'drop-shadow(0 0 8px rgba(6,182,212,0.95))' }}>
+              <animateMotion dur={`${lane.inDur}s`} begin={`${lane.inDelay}s`} repeatCount="indefinite" path={inPath} />
+              <animate attributeName="opacity" values="0;1;1;0" dur={`${lane.inDur}s`} begin={`${lane.inDelay}s`} repeatCount="indefinite" />
+            </circle>
+            {/* Routed model response packet: ForgeRouter hub → target model */}
+            <circle className="authPacket" r="5.5" fill={lane.outColor} style={{ filter: `drop-shadow(0 0 9px ${lane.outColor})` }}>
+              <animateMotion dur={`${lane.outDur}s`} begin={`${lane.outDelay}s`} repeatCount="indefinite" path={outPath} />
+              <animate attributeName="opacity" values="0;1;1;0" dur={`${lane.outDur}s`} begin={`${lane.outDelay}s`} repeatCount="indefinite" />
+            </circle>
+          </g>
+        );
+      })}
+
+      {/* Central ForgeRouter hub with breathing ring */}
+      <rect className="authHubPulse" x="430" y="460" width="160" height="160" rx="30" fill="none" stroke={`url(#${accentId})`} strokeWidth="3" />
+      <rect x="430" y="460" width="160" height="160" rx="30" fill="#111827" stroke={`url(#${lineId})`} strokeWidth="6" />
+      <path className="authHubArrow" d="M465 540 H555 M530 515 L555 540 L530 565" fill="none" stroke={`url(#${lineId})`} strokeWidth="8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -421,7 +429,7 @@ function RouteGraph() {
 function AuthBackdrop() {
   return (
     <div className="authBackdrop" aria-hidden="true">
-      <img className="authBgArt" src={loginBgDarkUrl} alt="" />
+      <LoginRouteBackdrop />
       <div className="authOrb orbA" />
       <div className="authOrb orbB" />
       <div className="authOrb orbC" />

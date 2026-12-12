@@ -361,7 +361,18 @@ label.check input{width:auto;cursor:pointer}
 --------------------------------------------------------------------------- */
 .authViewport{position:relative;min-height:100vh;overflow:hidden;background:#0b1020}
 .authBackdrop{position:absolute;inset:0;overflow:hidden}
-.authBgArt{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;opacity:.68;pointer-events:none;user-select:none}
+.authBgArt{position:absolute;inset:0;width:100%;height:100%;opacity:.74;pointer-events:none;user-select:none}
+.authRouteFlow{stroke-dasharray:28 190;stroke-dashoffset:218;opacity:.45;animation:authRouteFlowAnim 4.5s linear infinite}
+.authRouteFlow.out{animation-duration:4s;animation-delay:-1.4s}
+@keyframes authRouteFlowAnim{to{stroke-dashoffset:0}}
+.authHubGlow{transform-origin:510px 540px;animation:authHubBreath 5.5s ease-in-out infinite}
+@keyframes authHubBreath{0%,100%{opacity:.78;transform:scale(1)}50%{opacity:1;transform:scale(1.06)}}
+.authHubPulse{transform-origin:510px 540px;animation:authHubRing 3.6s ease-out infinite}
+@keyframes authHubRing{0%{opacity:.6;transform:scale(1)}100%{opacity:0;transform:scale(1.28)}}
+.authHubArrow{opacity:.78;animation:authArrowPulse 2.8s ease-in-out infinite}
+@keyframes authArrowPulse{0%,100%{opacity:.62;transform:translateX(0)}50%{opacity:1;transform:translateX(6px)}}
+.authNodePulse{transform-box:fill-box;transform-origin:center;animation:authNodeRing 3.8s ease-out infinite}
+@keyframes authNodeRing{0%{opacity:.55;transform:scale(1)}100%{opacity:0;transform:scale(2.1)}}
 .authGridLayer{position:absolute;inset:-100%;opacity:.35;background-image:linear-gradient(rgba(139,92,246,.13) 1px,transparent 1px),linear-gradient(90deg,rgba(139,92,246,.13) 1px,transparent 1px);background-size:56px 56px;-webkit-mask-image:radial-gradient(ellipse 70% 60% at 40% 45%,black 30%,transparent 75%);mask-image:radial-gradient(ellipse 70% 60% at 40% 45%,black 30%,transparent 75%);animation:authGridPan 14s linear infinite}
 @keyframes authGridPan{to{transform:translate(56px,56px)}}
 .authWatermark{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);opacity:.05;animation:authBreath 12s ease-in-out infinite}
@@ -688,4 +699,6 @@ label.check input{width:auto;cursor:pointer}
 
 @media(prefers-reduced-motion:reduce){
   .sidebar,.sidebar.collapsed{transition:none}
+  .authRouteFlow,.authHubGlow,.authHubPulse,.authHubArrow,.authNodePulse,.authOrb,.authRiser{animation:none}
+  .authPacket{display:none}
 }

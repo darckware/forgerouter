@@ -1,20 +1,44 @@
 ---
-version: alpha
+version: "3.0"
 name: "ForgeRouter"
 description: "Dense operational console for routing and supervising a fleet of AI agents and LLM providers."
+brand:
+  signature: "AI MODEL ROUTING & ORCHESTRATION"
+  slogan: "Conecte. Distribua. Otimize."
+  assets:
+    logoDark: "assets/logo-dark.png"
+    logoLight: "assets/logo-light.png"
+    logoSvg: "assets/logo.svg"
+    symbol: "assets/symbol.png"
+    symbolWhite: "assets/symbol-white.png"
+    symbolBlack: "assets/symbol-black.png"
+    frontendDir: "frontend/src/assets/brand/"
 colors:
-  background: "#08090b"
-  surface: "#0c0c0f"
-  raised: "#101013"
-  border: "#27272a"
-  text: "#f4f4f5"
-  muted: "#a1a1aa"
-  primary: "#8b5cf6"
+  background: "#0b1020"
+  surface: "#111827"
+  raised: "#162033"
+  border: "#334155"
+  text: "#f8fafc"
+  muted: "#94a3b8"
+  primary: "#7c3aed"
+  cyan: "#06b6d4"
+  blue: "#2563eb"
+  gold: "#fbbf24"
   data: "#2dd4bf"
   success: "#86efac"
   warning: "#fdba74"
   danger: "#ef4444"
+  light:
+    background: "#f8fafc"
+    surface: "#ffffff"
+    raised: "#f1f5f9"
+    border: "#cbd5e1"
+    text: "#0b1020"
+    muted: "#475569"
+    primary: "#1d4ed8"
 typography:
+  heading:
+    fontFamily: "Space Grotesk, Inter, ui-sans-serif, system-ui, sans-serif"
   sans:
     fontFamily: "Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif"
   mono:
@@ -58,13 +82,21 @@ components:
     textColor: "{colors.muted}"
 ---
 
-# ForgeRouter Design System
+# ForgeRouter Design System (v3.0)
 
 ## Overview
 
 ### Creative North Star
 
-ForgeRouter resembles a focused mission-control console: dark instrument surfaces, restrained violet controls and teal data traces. Density communicates operational capability without becoming a generic analytics template.
+ForgeRouter resembles a focused mission-control console: deep slate-navy instrument surfaces (`#0b1020` / `#111827`), faceted brand accents from the hexagonal router emblem (cyan `#06b6d4`, blue `#2563eb`, violet `#7c3aed`, gold `#fbbf24`), and teal/cyan data traces. Density communicates operational capability without becoming a generic analytics template.
+
+### Brand Identity (Marketing Kit v3.0)
+
+- **Logomark:** Hexagonal faceted symbol with three diverging routing arrows (`assets/symbol.png`, bundled for the web UI in `frontend/src/assets/brand/symbol.png`).
+- **Full lockups & UI lockup:** `assets/logo-dark.png` on dark backgrounds and `assets/logo-light.png` on light backgrounds; monochrome symbols `assets/symbol-white.png` and `assets/symbol-black.png` for watermarks and monochrome surfaces. In the web UI, `BrandLockup` pairs the symbol with the two-line wordmark (`Forge` + cyan→blue→violet gradient `Router`) and uppercase tagline (`AI MODEL ROUTING & ORCHESTRATION`).
+- **Favicons & App Icons:** Theme-aware favicons (`favicon.ico`, `favicon-dark.png`, `favicon-light.png`, `apple-touch-icon.png`) in `frontend/src/assets/brand/` wired in `frontend/index.html`.
+- **Clear space:** Preserve proportions and a minimum clear margin of 1/4 of the symbol width around the mark.
+- **Signature / Slogan:** `AI MODEL ROUTING & ORCHESTRATION` · `Conecte. Distribua. Otimize.`
 
 ### Product context and register
 
@@ -75,15 +107,15 @@ ForgeRouter resembles a focused mission-control console: dark instrument surface
 - **Memorable signature:** Colored capability and routing chips behave like a live switchboard.
 - **Restraint:** Forms, destructive actions and identity controls prioritize familiarity and clarity.
 - **Anti-references:** No decorative AI gradients, oversized marketing typography or glassmorphism that obscures dense data.
-- **Token ownership/runtime mapping:** `frontend/src/style.css` remains the canonical runtime token source. This file mirrors accepted values and intent; feature work must consume those variables rather than introduce a parallel token layer.
+- **Token ownership/runtime mapping:** `frontend/src/style.css` remains the canonical runtime token source (`:root` for dark default, `html.light` for light theme). This file mirrors accepted v3.0 values and intent; feature work must consume those variables rather than introduce a parallel token layer.
 
 ## Colors
 
-Neutral surfaces use `background`, `surface` and `raised`; violet is the primary interaction/focus accent and teal is reserved for routing/data. Success, warning and danger remain semantic. Light theme remaps neutral CSS variables without changing these roles.
+Neutral surfaces use `background` (`#0b1020`), `surface` (`#111827`), and `raised` (`#162033`) with slate borders (`#334155`). Brand accents pair violet (`#7c3aed` / `#8b5cf6`) for interactive controls, cyan (`#06b6d4`) and blue (`#2563eb`) for brand lockup and routing accents, gold (`#fbbf24`) for admin/highlight cues, and teal (`#2dd4bf`) for routing/data traces. Success, warning and danger remain semantic. Light theme (`html.light`) remaps neutral and primary CTA CSS variables (`#f8fafc`, `#ffffff`, `#0b1020`, `#1d4ed8`) without changing semantic roles.
 
 ## Typography
 
-Inter/system sans carries interface copy; JetBrains Mono/system mono carries identifiers, keys and model names. Compact numeric data uses stable weight and avoids decorative casing.
+Space Grotesk carries headings (`h1`, `h2`) and brand wordmarks; Inter/system sans carries interface copy; JetBrains Mono/system mono carries identifiers, keys and model names. Compact numeric data uses stable weight and avoids decorative casing.
 
 ## Layout
 

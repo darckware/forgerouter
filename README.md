@@ -1,5 +1,9 @@
 <p align="center">
-  <img alt="ForgeRouter" src="assets/logo.svg" width="420">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.png">
+    <img alt="ForgeRouter — AI Model Routing & Orchestration" src="assets/logo-dark.png" width="420">
+  </picture>
 </p>
 
 <p align="center">

@@ -289,7 +289,7 @@ function Logo({ size = 26 }: { size?: number }) {
 /** Two-line brand lockup matching CoreTI's sidebar/header convention:
  * hexagonal mark + ForgeRouter wordmark + AI MODEL ROUTING & ORCHESTRATION tagline. */
 function BrandLockup({ size = 'md', stacked = false }: { size?: 'sm' | 'md' | 'lg'; stacked?: boolean }) {
-  const iconSize = size === 'sm' ? 28 : size === 'lg' ? 40 : 30;
+  const iconSize = size === 'sm' ? 28 : size === 'lg' ? 56 : 30;
   return (
     <span className={`brandLockup brandLockup-${size}${stacked ? ' stacked' : ''}`}>
       <Logo size={iconSize} />
@@ -564,13 +564,17 @@ function LoginScreen({ onLogin }: { onLogin: (token: string, user: AuthUser, pas
         </label>
         {RECAPTCHA_SITE_KEY && (
           <div className="authRecaptcha">
-            <ReCAPTCHA
-              ref={recaptchaRef}
-              sitekey={RECAPTCHA_SITE_KEY}
-              theme="dark"
-              onChange={(token) => setRecaptchaToken(token)}
-              onExpired={() => setRecaptchaToken(null)}
-            />
+            <div className="authRecaptchaClip">
+              <div className="authRecaptchaInner">
+                <ReCAPTCHA
+                  ref={recaptchaRef}
+                  sitekey={RECAPTCHA_SITE_KEY}
+                  theme="dark"
+                  onChange={(token) => setRecaptchaToken(token)}
+                  onExpired={() => setRecaptchaToken(null)}
+                />
+              </div>
+            </div>
           </div>
         )}
         <button

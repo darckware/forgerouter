@@ -1,5 +1,5 @@
 ---
-version: "3.0"
+version: "3.2"
 name: "ForgeRouter"
 description: "Dense operational console for routing and supervising a fleet of AI agents and LLM providers."
 brand:
@@ -12,6 +12,8 @@ brand:
     symbol: "assets/symbol.png"
     symbolWhite: "assets/symbol-white.png"
     symbolBlack: "assets/symbol-black.png"
+    loginDark: "assets/login-dark.svg"
+    loginLight: "assets/login-light.svg"
     frontendDir: "frontend/src/assets/brand/"
 colors:
   background: "#0b1020"
@@ -82,7 +84,7 @@ components:
     textColor: "{colors.muted}"
 ---
 
-# ForgeRouter Design System (v3.0)
+# ForgeRouter Design System (v3.2)
 
 ## Overview
 
@@ -90,10 +92,11 @@ components:
 
 ForgeRouter resembles a focused mission-control console: deep slate-navy instrument surfaces (`#0b1020` / `#111827`), faceted brand accents from the hexagonal router emblem (cyan `#06b6d4`, blue `#2563eb`, violet `#7c3aed`, gold `#fbbf24`), and teal/cyan data traces. Density communicates operational capability without becoming a generic analytics template.
 
-### Brand Identity (Marketing Kit v3.0)
+### Brand Identity (Marketing Kit v3.2)
 
 - **Logomark:** Hexagonal faceted symbol with three diverging routing arrows (`assets/symbol.png`, bundled for the web UI in `frontend/src/assets/brand/symbol.png`).
 - **Full lockups & UI lockup:** `assets/logo-dark.png` on dark backgrounds and `assets/logo-light.png` on light backgrounds; monochrome symbols `assets/symbol-white.png` and `assets/symbol-black.png` for watermarks and monochrome surfaces. In the web UI, `BrandLockup` pairs the symbol with the two-line wordmark (`Forge` + cyan→blue→violet gradient `Router`) and uppercase tagline (`AI MODEL ROUTING & ORCHESTRATION`).
+- **Login backgrounds (v3.2):** Standalone pure-vector SVGs (`assets/login-dark.svg`, `assets/login-light.svg`, bundled in `frontend/src/assets/brand/login-dark.svg` and `login-light.svg`) depicting intelligent model routing on the left with a clean right-hand zone reserved for the auth card. Rendered with `background-size: cover; background-position: center;` on desktop and hidden on narrow viewports (`<= 1023px`) in favor of a solid `#0b1020` surface.
 - **Favicons & App Icons:** Theme-aware favicons (`favicon.ico`, `favicon-dark.png`, `favicon-light.png`, `apple-touch-icon.png`) in `frontend/src/assets/brand/` wired in `frontend/index.html`.
 - **Clear space:** Preserve proportions and a minimum clear margin of 1/4 of the symbol width around the mark.
 - **Signature / Slogan:** `AI MODEL ROUTING & ORCHESTRATION` · `Conecte. Distribua. Otimize.`

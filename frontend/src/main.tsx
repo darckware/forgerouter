@@ -10,6 +10,7 @@ import { modelIdsForCostClass, allModelIdsForCostClass, nextAgentModelsForToggle
 import { agentClientBaseUrl, hermesAgentConfig } from './agentClientConfigs';
 import { generateStrongPassword } from './passwordGenerator';
 import brandSymbolUrl from './assets/brand/symbol.png';
+import loginBgDarkUrl from './assets/brand/login-dark.svg';
 
 type ProviderHealth = { provider: string; model_id: string; tier: number; status: string; http_code: number | null; latency_ms: number | null; error_message: string | null; checked_at: string | null; };
 type RouteEvent = { route_id: number; request_id: string; model_id: string | null; required_capability: string; status: string; error_type: string | null; created_at: string | null; total_tokens: number | null; cost: number; reference_cost: number | null; agent: string | null; demand: string | null; prompt_preview: string | null; messages_dropped: number | null; context_window: number | null; context_budget: number | null; context_action: 'none' | 'summarized' | 'truncated' | 'rejected' | null; context_candidates_skipped: number; };
@@ -420,9 +421,7 @@ function RouteGraph() {
 function AuthBackdrop() {
   return (
     <div className="authBackdrop" aria-hidden="true">
-      <div className="authGridLayer" />
-      <div className="authWatermark"><Logo size={560} /></div>
-      <RouteGraph />
+      <img className="authBgArt" src={loginBgDarkUrl} alt="" />
       <div className="authOrb orbA" />
       <div className="authOrb orbB" />
       <div className="authOrb orbC" />

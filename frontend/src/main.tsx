@@ -462,9 +462,11 @@ function AuthLayout({ children }: { children: React.ReactNode }) {
       <AuthBackdrop />
       <div className="authColumns">
         <div className="authBrandPanel">
-          <div className="authBrand"><BrandLockup size="lg" /></div>
-          <div className="authHero">
+          <div className="authBrandTop">
+            <div className="authBrand"><BrandLockup size="lg" /></div>
             <p className="authBadge"><span className="badgeDot" />LLM routing control plane</p>
+          </div>
+          <div className="authHero">
             <h1>Route every request to the best available model.</h1>
             <div className="authPillars">
               {AUTH_PILLARS.map((p) => (

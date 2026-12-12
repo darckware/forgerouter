@@ -379,9 +379,10 @@ label.check input{width:auto;cursor:pointer}
 .authVignette{position:absolute;inset:0;background:radial-gradient(ellipse at 35% 50%,rgba(11,16,32,.22) 25%,rgba(11,16,32,.86) 100%)}
 .authColumns{position:relative;z-index:1;display:grid;grid-template-columns:1.15fr 1fr;min-height:100vh}
 .authBrandPanel{display:flex;flex-direction:column;justify-content:space-between;padding:48px}
+.authBrandTop{display:flex;flex-direction:column;align-items:flex-start;gap:14px}
 .authHero{max-width:520px;animation:authIn .6s ease-out}
 .authHero h1{font-size:38px;line-height:1.15;letter-spacing:-.03em;margin:0}
-.authBadge{display:inline-flex;align-items:center;gap:8px;border:1px solid rgba(167,139,250,.25);background:rgba(139,92,246,.1);color:#c4b5fd;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:600;letter-spacing:.04em;margin:0 0 16px}
+.authBadge{display:inline-flex;align-items:center;gap:8px;border:1px solid rgba(167,139,250,.25);background:rgba(139,92,246,.1);color:#c4b5fd;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:600;letter-spacing:.04em;margin:0}
 .badgeDot{width:6px;height:6px;border-radius:999px;background:#2dd4bf}
 .authPillars{display:flex;flex-direction:column;gap:22px;margin-top:40px}
 .authPillar{display:flex;align-items:flex-start;gap:14px}

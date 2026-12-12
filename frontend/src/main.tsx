@@ -384,7 +384,6 @@ function LoginRouteBackdrop() {
           <circle cx="2" cy="2" r="1" fill="#A5B4FC" opacity=".16" />
         </pattern>
       </defs>
-      <rect width="1920" height="1080" fill="#0B1020" />
       <rect width="1080" height="1080" fill={`url(#${dotsId})`} />
       <ellipse className="authHubGlow" cx="510" cy="540" rx="680" ry="650" fill={`url(#${glowId})`} />
 
@@ -429,6 +428,8 @@ function LoginRouteBackdrop() {
 function AuthBackdrop() {
   return (
     <div className="authBackdrop" aria-hidden="true">
+      <div className="authGridLayer" />
+      <div className="authWatermark"><Logo size={560} /></div>
       <LoginRouteBackdrop />
       <div className="authOrb orbA" />
       <div className="authOrb orbB" />

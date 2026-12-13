@@ -434,7 +434,28 @@ if FRONTEND_DIST.exists():
 # streamable_http_path="/" — the sub-app's own internal route is its root;
 # app.mount("/mcp", ...) supplies the "/mcp" prefix. Passing the default
 # ("/mcp") here too would route the mount to /mcp/mcp instead.
-app.mount("/mcp", mcp_server.streamable_http_app(stateless_http=True, streamable_http_path="/"))
+from mcp.server.transport_security import TransportSecuritySettings
+
+_MCP_ALLOWED_HOSTS = [
+    h.strip()
+    for h in os.environ.get(
+        "FORGEROUTER_MCP_ALLOWED_HOSTS",
+        "forgerouter.darckware.net,127.0.0.1:*,localhost:*,[::1]:*,forgerouter:*",
+    ).split(",")
+    if h.strip()
+]
+
+app.mount(
+    "/mcp",
+    mcp_server.streamable_http_app(
+        stateless_http=True,
+        streamable_http_path="/",
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=_MCP_ALLOWED_HOSTS,
+        ),
+    ),
+)
 
 
 class _NormalizeMcpPathMiddleware:

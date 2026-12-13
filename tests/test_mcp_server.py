@@ -280,12 +280,21 @@ def test_mcp_mount_serves_a_real_streamable_http_request():
             },
         }
         init_headers = {"Accept": "application/json, text/event-stream", "Host": "127.0.0.1:2100"}
-        # Exact `/mcp` (no trailing slash) must serve directly with 200 — never a 307 redirect.
+        # Exact `/mcp` (no trailing slash) must serve directly with 200 — never a 307 redirect,
+        # and public Host header (`forgerouter.darckware.net`) must be allowed without 421.
         no_slash = client.post("/mcp", json=init_payload, headers=init_headers, follow_redirects=False)
+        public_host = client.post(
+            "/mcp",
+            json=init_payload,
+            headers={"Accept": "application/json, text/event-stream", "Host": "forgerouter.darckware.net"},
+            follow_redirects=False,
+        )
         response = client.post("/mcp/", json=init_payload, headers=init_headers)
 
     assert no_slash.status_code == 200
     assert '"serverInfo"' in no_slash.text
+    assert public_host.status_code == 200
+    assert '"serverInfo"' in public_host.text
     assert response.status_code == 200
     assert '"serverInfo"' in response.text
     assert "forgerouter" in response.text

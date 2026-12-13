@@ -1207,12 +1207,16 @@ function UsersAdminPage({ fetchJson, currentUsername }: { fetchJson: FetchJson; 
           <p className="subtitle">Dashboard accounts. Access is granted via profiles unless the user is an administrator.</p>
         </div>
         <div className="actions">
-          <button className="button" onClick={() => openEditor('new')}><Plus size={15} /> New user</button>
+          {editing !== null ? (
+            <button type="button" className="button secondary" onClick={() => { setEditing(null); setShowPassword(false); setPasswordCopied(false); }}><ArrowLeft size={15} /> Back to users</button>
+          ) : (
+            <button type="button" className="button" onClick={() => openEditor('new')}><Plus size={15} /> New user</button>
+          )}
         </div>
       </header>
       {error && <div className="alert">{error}</div>}
 
-      {editing !== null && (
+      {editing !== null ? (
         <section className="panel editor">
           <div className="panelHeader"><h2>{editing === 'new' ? 'New user' : `Edit ${editing.username}`}</h2></div>
           <div className="form">
@@ -1311,9 +1315,8 @@ function UsersAdminPage({ fetchJson, currentUsername }: { fetchJson: FetchJson; 
             </div>
           </div>
         </section>
-      )}
-
-      <Panel title={<><span className="panelIcon accent-violet"><UsersRound /></span>Accounts</>} meta={`${users.length} user${users.length === 1 ? '' : 's'}`}>
+      ) : (
+        <Panel title={<><span className="panelIcon accent-violet"><UsersRound /></span>Accounts</>} meta={`${users.length} user${users.length === 1 ? '' : 's'}`}>
         <div className="row head usersRow"><span>Username</span><span>Full name</span><span>E-mail</span><span>Profile</span><span>Role</span><span>Status</span><span>Created</span><span /></div>
         {users.map((u) => (
           <div key={u.user_id} className="row usersRow">
@@ -1333,7 +1336,8 @@ function UsersAdminPage({ fetchJson, currentUsername }: { fetchJson: FetchJson; 
             </span>
           </div>
         ))}
-      </Panel>
+        </Panel>
+      )}
     </>
   );
 }
@@ -1426,12 +1430,16 @@ function ProfilesAdminPage({ fetchJson }: { fetchJson: FetchJson }) {
           <p className="subtitle">Named permission sets for non-admin users: which pages they see (view) and what they can do there (query, write, delete). Administrators bypass profiles.</p>
         </div>
         <div className="actions">
-          <button className="button" onClick={() => openEditor('new')}><Plus size={15} /> New profile</button>
+          {editing !== null ? (
+            <button type="button" className="button secondary" onClick={() => setEditing(null)}><ArrowLeft size={15} /> Back to profiles</button>
+          ) : (
+            <button type="button" className="button" onClick={() => openEditor('new')}><Plus size={15} /> New profile</button>
+          )}
         </div>
       </header>
       {error && <div className="alert">{error}</div>}
 
-      {editing !== null && (
+      {editing !== null ? (
         <section className="panel editor">
           <div className="panelHeader"><h2>{editing === 'new' ? 'New profile' : `Edit ${editing.name}`}</h2></div>
           <div className="form">
@@ -1458,9 +1466,8 @@ function ProfilesAdminPage({ fetchJson }: { fetchJson: FetchJson }) {
             </div>
           </div>
         </section>
-      )}
-
-      <Panel title={<><span className="panelIcon accent-teal"><ShieldCheck /></span>Profiles</>} meta={`${profiles.length} profile${profiles.length === 1 ? '' : 's'}`}>
+      ) : (
+        <Panel title={<><span className="panelIcon accent-teal"><ShieldCheck /></span>Profiles</>} meta={`${profiles.length} profile${profiles.length === 1 ? '' : 's'}`}>
         <div className="row head profilesRow"><span>Name</span><span>Description</span><span>Visible modules</span><span>Users</span><span>Created</span><span /></div>
         {profiles.map((p) => (
           <div key={p.profile_id} className="row profilesRow">
@@ -1479,7 +1486,8 @@ function ProfilesAdminPage({ fetchJson }: { fetchJson: FetchJson }) {
           </div>
         ))}
         {!profiles.length && <div className="row"><span className="muted">No profiles yet — non-admin users see nothing until one is assigned.</span></div>}
-      </Panel>
+        </Panel>
+      )}
     </>
   );
 }
@@ -3719,27 +3727,35 @@ function App() {
                 <p className="subtitle">Providers, models, health and routing priority.</p>
               </div>
               <div className="actions">
-                <button className="button secondary" onClick={() => openEditor(EMPTY_PROVIDER, null)}><Plus size={15} /> Add provider</button>
-                <button className="button secondary" disabled={scanning || refreshingHealth} title="Discover new models, re-catalog and health-scan every provider — unhealthy models are unchecked (on/off) and all agents are updated" onClick={() => void runScan()}>
-                  {scanning ? <Loader2 size={14} className="spin" /> : null} {scanning ? 'Scanning…' : 'Run scan'}
-                </button>
-                <button className="button" disabled={scanning || refreshingHealth} title="Re-check health and latency of the registered models — unhealthy models are unchecked (on/off) and all agents are updated" onClick={() => void refreshHealth()}>
-                  {refreshingHealth ? <Loader2 size={14} className="spin" /> : null} {refreshingHealth ? 'Refreshing…' : 'Refresh'}
-                </button>
+                {editing ? (
+                  <button type="button" className="button secondary" onClick={() => { setEditing(null); setEditingOriginalName(null); }}><ArrowLeft size={15} /> Back to providers</button>
+                ) : (
+                  <>
+                    <button className="button secondary" onClick={() => openEditor(EMPTY_PROVIDER, null)}><Plus size={15} /> Add provider</button>
+                    <button className="button secondary" disabled={scanning || refreshingHealth} title="Discover new models, re-catalog and health-scan every provider — unhealthy models are unchecked (on/off) and all agents are updated" onClick={() => void runScan()}>
+                      {scanning ? <Loader2 size={14} className="spin" /> : null} {scanning ? 'Scanning…' : 'Run scan'}
+                    </button>
+                    <button className="button" disabled={scanning || refreshingHealth} title="Re-check health and latency of the registered models — unhealthy models are unchecked (on/off) and all agents are updated" onClick={() => void refreshHealth()}>
+                      {refreshingHealth ? <Loader2 size={14} className="spin" /> : null} {refreshingHealth ? 'Refreshing…' : 'Refresh'}
+                    </button>
+                  </>
+                )}
               </div>
             </header>
             {scanStatus && <div className="scanStatus">{scanStatus}</div>}
             {error && <div className="alert">{error}</div>}
 
-            <section className="infoBox">
-              <Info size={16} />
-              <p>
-                <b>AI rank</b>: intelligence score from 0 to 100 — <b>higher is better</b>. It sorts the model lists but is informational only.{' '}
-                <b>Tier</b>: routing priority — <b>lower goes first</b>. "auto" tries healthy models in ascending tier order (tier 1 first; local Ollama, tier 4, is the last resort), and the score does not change the fallback order.
-              </p>
-            </section>
+            {!editing && (
+              <section className="infoBox">
+                <Info size={16} />
+                <p>
+                  <b>AI rank</b>: intelligence score from 0 to 100 — <b>higher is better</b>. It sorts the model lists but is informational only.{' '}
+                  <b>Tier</b>: routing priority — <b>lower goes first</b>. "auto" tries healthy models in ascending tier order (tier 1 first; local Ollama, tier 4, is the last resort), and the score does not change the fallback order.
+                </p>
+              </section>
+            )}
 
-            {editing && (
+            {editing ? (
               <section className="panel editor" ref={editorRef}>
                 <div className="panelHeader"><h2>{editingOriginalName ? `Edit provider: ${editingOriginalName}` : 'Add provider'}</h2><span>saved to PostgreSQL registry</span></div>
                 <div className="form">
@@ -3895,9 +3911,9 @@ function App() {
                   </div>
                 </div>
               </section>
-            )}
-
-            <Panel title="Manage providers" meta={`${visibleRegistry.length}/${registry.length} shown · ${readiness.filter((item) => !item.api_key_required || item.api_key_configured).length}/${readiness.length} ready · ${providerTotals.healthy}/${providerTotals.total} providers · ${healthy}/${providers.length} models healthy`}>
+            ) : (
+              <>
+              <Panel title="Manage providers" meta={`${visibleRegistry.length}/${registry.length} shown · ${readiness.filter((item) => !item.api_key_required || item.api_key_configured).length}/${readiness.length} ready · ${providerTotals.healthy}/${providerTotals.total} providers · ${healthy}/${providers.length} models healthy`}>
               <div className="row manage head"><span>Provider</span><span>Tier</span><span>Base URL</span><span>API key</span><span>Status</span><span>Models</span><span>Actions</span></div>
               <div className="tableScroll">
               {visibleRegistry.map((provider) => {
@@ -3977,7 +3993,9 @@ function App() {
               })}
               {!visibleProviders.length && <div className="row"><span className="muted">No providers match this filter.</span></div>}
               </div>
-            </Panel>
+              </Panel>
+              </>
+            )}
           </>
 
         )}

@@ -498,7 +498,7 @@ function AuthLayout({ children }: { children: React.ReactNode }) {
               ))}
             </div>
           </div>
-          <p className="authFootLine mono">ForgeRouter · /v1/chat/completions · providers → health → tiers → fallback</p>
+          <p className="authFootLine mono">ForgeRouter v{__APP_VERSION__} · /v1/chat/completions · providers → health → tiers → fallback</p>
         </div>
         <div className="authFormPanel">
           <div className="authFormInner">{children}</div>
@@ -595,6 +595,7 @@ function LoginScreen({ onLogin }: { onLogin: (token: string, user: AuthUser, pas
         </button>
       </div>
       <p className="authRestrict">Restricted area — administrator access only.</p>
+      <p className="authMobileVersion mono">v{__APP_VERSION__}</p>
     </AuthLayout>
   );
 }

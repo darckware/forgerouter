@@ -420,6 +420,7 @@ label.check input{width:auto;cursor:pointer}
 .inputWrap .inputEye{position:absolute;right:9px;background:transparent;border:0;color:var(--faint);cursor:pointer;display:flex;padding:2px}
 .inputWrap .inputEye:hover{color:var(--text)}
 .authRestrict{text-align:center;color:rgba(161,161,170,.65);font-size:12px;margin:18px 0 0}
+.authMobileVersion{display:none;text-align:center;color:rgba(161,161,170,.55);font-size:11px;margin:8px 0 0}
 
 /* ---------------------------------------------------------------------------
    Sidebar (ForgeHub structure): bordered header row, sectioned nav,
@@ -444,7 +445,7 @@ label.check input{width:auto;cursor:pointer}
 .sidebar.collapsed .sidebarFooter{padding:10px 8px}
 
 /* Auth becomes single column on tablet/mobile; hide SVG backdrop per v3.2 mobile solid-background rule. */
-@media(max-width:1023px){.authColumns{grid-template-columns:1fr}.authBrandPanel{display:none}.authFormPanel{border-left:0}.authCardBrand{display:flex}.authBgArt{display:none}}
+@media(max-width:1023px){.authColumns{grid-template-columns:1fr}.authBrandPanel{display:none}.authFormPanel{border-left:0}.authCardBrand{display:flex}.authBgArt{display:none}.authMobileVersion{display:block}}
 
 /* Users / Access Profiles administration */
 .row.usersRow{grid-template-columns:1.1fr 1.2fr 1fr .6fr .6fr .9fr .55fr}

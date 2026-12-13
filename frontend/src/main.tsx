@@ -363,64 +363,73 @@ function LoginRouteBackdrop() {
   const glowId = `${uid}-glow`;
   const lineId = `${uid}-line`;
   const accentId = `${uid}-accent`;
+  const hubLineId = `${uid}-hub-line`;
   const dotsId = `${uid}-dots`;
   return (
     <svg className="authBgArt" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
       <defs>
         <radialGradient id={glowId}>
-          <stop stopColor="#06B6D4" stopOpacity=".24" />
+          <stop stopColor="#06B6D4" stopOpacity=".18" />
           <stop offset="1" stopColor="#0B1020" stopOpacity="0" />
         </radialGradient>
-        <linearGradient id={lineId}>
+        {/* userSpaceOnUse prevents degenerate 0-height objectBoundingBox from hiding the horizontal y=540 center line */}
+        <linearGradient id={lineId} gradientUnits="userSpaceOnUse" x1="100" y1="540" x2="510" y2="540">
           <stop stopColor="#06B6D4" />
           <stop offset="1" stopColor="#2563EB" />
         </linearGradient>
-        <linearGradient id={accentId}>
+        <linearGradient id={accentId} gradientUnits="userSpaceOnUse" x1="510" y1="540" x2="920" y2="540">
           <stop stopColor="#06B6D4" />
           <stop offset=".55" stopColor="#2563EB" />
           <stop offset="1" stopColor="#7C3AED" />
         </linearGradient>
+        <linearGradient id={hubLineId} gradientUnits="userSpaceOnUse" x1="430" y1="540" x2="590" y2="540">
+          <stop stopColor="#06B6D4" />
+          <stop offset="1" stopColor="#2563EB" />
+        </linearGradient>
         <pattern id={dotsId} width="36" height="36" patternUnits="userSpaceOnUse">
-          <circle cx="2" cy="2" r="1" fill="#A5B4FC" opacity=".16" />
+          <circle cx="2" cy="2" r="1" fill="#A5B4FC" opacity=".12" />
         </pattern>
       </defs>
       <rect width="1080" height="1080" fill={`url(#${dotsId})`} />
       <ellipse className="authHubGlow" cx="510" cy="540" rx="680" ry="650" fill={`url(#${glowId})`} />
 
-      {LOGIN_ROUTE_LANES.map((lane) => {
-        const inPath = `M100 ${lane.y} H280 Q350 ${lane.y} 410 540 H510`;
-        const outPath = `M510 540 H610 Q690 ${lane.y} 760 ${lane.y} H920`;
-        return (
-          <g key={lane.y}>
-            {/* Base v3.2 vector paths */}
-            <path d={inPath} fill="none" stroke={`url(#${lineId})`} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" opacity=".55" />
-            <path d={outPath} fill="none" stroke={`url(#${accentId})`} strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" opacity=".55" />
-            {/* Animated flowing energy dash overlay */}
-            <path className="authRouteFlow" d={inPath} fill="none" stroke="#67e8f9" strokeWidth="2.5" strokeLinecap="round" />
-            <path className="authRouteFlow out" d={outPath} fill="none" stroke={lane.outColor} strokeWidth="2.5" strokeLinecap="round" />
-            {/* Input & output nodes */}
-            <circle cx="100" cy={lane.y} r="12" fill="#111827" stroke="#06B6D4" strokeWidth="3" />
-            <circle cx="920" cy={lane.y} r="12" fill="#111827" stroke="#06B6D4" strokeWidth="3" />
-            <circle className="authNodePulse" cx="920" cy={lane.y} r="12" fill="none" stroke={lane.outColor} strokeWidth="2" />
-            <path d={`M895 ${lane.y - 12} L920 ${lane.y} L895 ${lane.y + 12}`} fill="none" stroke={`url(#${accentId})`} strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" opacity=".68" />
-            {/* Live routed request packet: input node → ForgeRouter hub */}
-            <circle className="authPacket" r="5" fill="#67e8f9" style={{ filter: 'drop-shadow(0 0 8px rgba(6,182,212,0.95))' }}>
-              <animateMotion dur={`${lane.inDur}s`} begin={`${lane.inDelay}s`} repeatCount="indefinite" path={inPath} />
-              <animate attributeName="opacity" values="0;1;1;0" dur={`${lane.inDur}s`} begin={`${lane.inDelay}s`} repeatCount="indefinite" />
-            </circle>
-            {/* Routed model response packet: ForgeRouter hub → target model */}
-            <circle className="authPacket" r="5.5" fill={lane.outColor} style={{ filter: `drop-shadow(0 0 9px ${lane.outColor})` }}>
-              <animateMotion dur={`${lane.outDur}s`} begin={`${lane.outDelay}s`} repeatCount="indefinite" path={outPath} />
-              <animate attributeName="opacity" values="0;1;1;0" dur={`${lane.outDur}s`} begin={`${lane.outDelay}s`} repeatCount="indefinite" />
-            </circle>
-          </g>
-        );
-      })}
+      {/* Scaled down 10% around the central hub (510, 540) so the diagram stays subtle behind marketing copy */}
+      <g transform="translate(510 540) scale(0.9) translate(-510 -540)">
+        {LOGIN_ROUTE_LANES.map((lane) => {
+          const inPath = `M100 ${lane.y} H280 Q350 ${lane.y} 410 540 H510`;
+          const outPath = `M510 540 H610 Q690 ${lane.y} 760 ${lane.y} H920`;
+          return (
+            <g key={lane.y}>
+              {/* Base v3.2 vector paths */}
+              <path d={inPath} fill="none" stroke={`url(#${lineId})`} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" opacity=".52" />
+              <path d={outPath} fill="none" stroke={`url(#${accentId})`} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" opacity=".52" />
+              {/* Animated flowing energy dash overlay */}
+              <path className="authRouteFlow" d={inPath} fill="none" stroke="#67e8f9" strokeWidth="2" strokeLinecap="round" />
+              <path className="authRouteFlow out" d={outPath} fill="none" stroke={lane.outColor} strokeWidth="2" strokeLinecap="round" />
+              {/* Input & output nodes */}
+              <circle cx="100" cy={lane.y} r="11" fill="#0B1020" fillOpacity=".75" stroke="#06B6D4" strokeWidth="2.5" />
+              <circle cx="920" cy={lane.y} r="11" fill="#0B1020" fillOpacity=".75" stroke="#06B6D4" strokeWidth="2.5" />
+              <circle className="authNodePulse" cx="920" cy={lane.y} r="11" fill="none" stroke={lane.outColor} strokeWidth="1.5" />
+              <path d={`M896 ${lane.y - 11} L920 ${lane.y} L896 ${lane.y + 11}`} fill="none" stroke={`url(#${accentId})`} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" opacity=".6" />
+              {/* Live routed request packet: input node → ForgeRouter hub */}
+              <circle className="authPacket" r="3.5" fill="#67e8f9" style={{ filter: 'drop-shadow(0 0 5px rgba(6,182,212,0.75))' }}>
+                <animateMotion dur={`${lane.inDur}s`} begin={`${lane.inDelay}s`} repeatCount="indefinite" path={inPath} />
+                <animate attributeName="opacity" values="0;0.85;0.85;0" dur={`${lane.inDur}s`} begin={`${lane.inDelay}s`} repeatCount="indefinite" />
+              </circle>
+              {/* Routed model response packet: ForgeRouter hub → target model */}
+              <circle className="authPacket" r="4" fill={lane.outColor} style={{ filter: `drop-shadow(0 0 6px ${lane.outColor})` }}>
+                <animateMotion dur={`${lane.outDur}s`} begin={`${lane.outDelay}s`} repeatCount="indefinite" path={outPath} />
+                <animate attributeName="opacity" values="0;0.85;0.85;0" dur={`${lane.outDur}s`} begin={`${lane.outDelay}s`} repeatCount="indefinite" />
+              </circle>
+            </g>
+          );
+        })}
 
-      {/* Central ForgeRouter hub with breathing ring */}
-      <rect className="authHubPulse" x="430" y="460" width="160" height="160" rx="30" fill="none" stroke={`url(#${accentId})`} strokeWidth="3" />
-      <rect x="430" y="460" width="160" height="160" rx="30" fill="#111827" stroke={`url(#${lineId})`} strokeWidth="6" />
-      <path className="authHubArrow" d="M465 540 H555 M530 515 L555 540 L530 565" fill="none" stroke={`url(#${lineId})`} strokeWidth="8" strokeLinecap="round" strokeLinejoin="round" />
+        {/* Central ForgeRouter hub with subtle breathing ring */}
+        <rect className="authHubPulse" x="430" y="460" width="160" height="160" rx="30" fill="none" stroke={`url(#${accentId})`} strokeWidth="2.5" />
+        <rect x="430" y="460" width="160" height="160" rx="30" fill="#0B1020" fillOpacity=".6" stroke={`url(#${hubLineId})`} strokeWidth="4" />
+        <path className="authHubArrow" d="M465 540 H555 M530 515 L555 540 L530 565" fill="none" stroke={`url(#${hubLineId})`} strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+      </g>
     </svg>
   );
 }

@@ -1,7 +1,7 @@
 # ForgeRouter — Documentação completa
 
-> **Status:** RASCUNHO para homologação de Marcelo — não publicar nem fazer push no GitHub sem aprovação.
-> **Versão do documento:** 1.0 — 13/12/2026
+> **Status:** Publicado no repositório (`docs/documentacao-forgerouter.md`) — versão 1.0.0, 13/12/2026.
+> **Versão do documento:** 1.0.0 — 13/12/2026
 > **Versão do produto documentada:** ForgeRouter **0.1.8** (arquivo `VERSION` do repositório; painel em `forgerouter.darckware.net` também exibe v0.1.8)
 > **Repositório consultado:** `darckware/forgerouter`, commit `f4c3244` (lido em 13/12/2026)
 > **Painel consultado:** `forgerouter.darckware.net`, acesso como "Lia Agente", em 11/12/2026 (mapeamento completo) e 13/12/2026 (capturas de tela)
@@ -9,6 +9,14 @@
 > **Autor do produto:** Marcelo D. Ferreira (Darckware)
 
 Esta documentação foi escrita a partir de evidências verificadas: o código e os documentos do repositório, a página pública do produto e o painel real em operação. Tudo o que não pôde ser confirmado está marcado como **pendente** na seção 12 — nada foi inventado.
+
+---
+
+## Controle de versões
+
+| Versão | Data | Autor | Descrição |
+|---|---|---|---|
+| 1.0.0 | 13/12/2026 | Marcelo Darck (Darckware) | Publicação inicial: documentação completa elaborada a partir do repositório e do painel real. |
 
 ---
 

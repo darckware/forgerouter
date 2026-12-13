@@ -437,6 +437,23 @@ if FRONTEND_DIST.exists():
 app.mount("/mcp", mcp_server.streamable_http_app(stateless_http=True, streamable_http_path="/"))
 
 
+class _NormalizeMcpPathMiddleware:
+    """Rewrite exact `/mcp` to `/mcp/` before Starlette's Mount sees it so remote
+    Streamable HTTP MCP clients (e.g. Meta Muse) never receive a 307 redirect that
+    could drop the `Authorization: Bearer` header (Darckware MCP_CONNECTOR_STANDARD §2)."""
+
+    def __init__(self, asgi_app):
+        self.asgi_app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http" and scope.get("path") == "/mcp":
+            scope = dict(scope, path="/mcp/")
+        await self.asgi_app(scope, receive, send)
+
+
+app.add_middleware(_NormalizeMcpPathMiddleware)
+
+
 @app.get("/")
 def frontend_index():
     index = FRONTEND_DIST / "index.html"

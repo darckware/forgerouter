@@ -269,26 +269,23 @@ def test_mcp_mount_serves_a_real_streamable_http_request():
     from app.main import app
 
     with TestClient(app) as client:
-        response = client.post(
-            "/mcp/",
-            json={
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": {},
-                    "clientInfo": {"name": "pytest", "version": "0"},
-                },
+        init_payload = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "pytest", "version": "0"},
             },
-            # TestClient's default Host header ("testserver") trips the SDK's
-            # own DNS-rebinding protection (auto-enabled for a 127.0.0.1
-            # host, allowing only 127.0.0.1/localhost/[::1]) — a real client
-            # hitting the real deployment sends a Host the proxy already
-            # controls, so this only affects the test harness.
-            headers={"Accept": "application/json, text/event-stream", "Host": "127.0.0.1:2100"},
-        )
+        }
+        init_headers = {"Accept": "application/json, text/event-stream", "Host": "127.0.0.1:2100"}
+        # Exact `/mcp` (no trailing slash) must serve directly with 200 — never a 307 redirect.
+        no_slash = client.post("/mcp", json=init_payload, headers=init_headers, follow_redirects=False)
+        response = client.post("/mcp/", json=init_payload, headers=init_headers)
 
+    assert no_slash.status_code == 200
+    assert '"serverInfo"' in no_slash.text
     assert response.status_code == 200
     assert '"serverInfo"' in response.text
     assert "forgerouter" in response.text

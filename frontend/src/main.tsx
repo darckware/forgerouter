@@ -1063,10 +1063,12 @@ function UserSettingsMenu({ authUser, fetchJson, onUserUpdated, themePref, onThe
   );
 }
 
+type ConfirmFn = (title: string, message: string, confirmLabel?: string, danger?: boolean, expectedText?: string) => Promise<boolean>;
+
 /** Users administration — ForgeHub's Users page process: admin-only CRUD,
  * configurable forced password change on next sign-in, last active admin
  * can't be demoted/deactivated/deleted (also enforced server-side). */
-function UsersAdminPage({ fetchJson, currentUsername }: { fetchJson: FetchJson; currentUsername: string }) {
+function UsersAdminPage({ fetchJson, currentUsername, onConfirm }: { fetchJson: FetchJson; currentUsername: string; onConfirm: ConfirmFn }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [profiles, setProfiles] = useState<AdminProfile[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -1189,7 +1191,7 @@ function UsersAdminPage({ fetchJson, currentUsername }: { fetchJson: FetchJson; 
   }
 
   async function remove(target: AdminUser) {
-    if (!window.confirm(`Delete user "${target.username}"? This cannot be undone.`)) return;
+    if (!(await onConfirm('Delete user', `Delete user "${target.username}"? This cannot be undone.`, 'Delete user', true, target.username))) return;
     setError(null);
     try {
       await fetchJson(`/auth/users/${target.user_id}`, { method: 'DELETE' });
@@ -1344,7 +1346,7 @@ function UsersAdminPage({ fetchJson, currentUsername }: { fetchJson: FetchJson; 
 
 /** Access Profiles administration — ForgeHub's profile process: a named set
  * of per-module view/query/write/delete flags, assigned to non-admin users. */
-function ProfilesAdminPage({ fetchJson }: { fetchJson: FetchJson }) {
+function ProfilesAdminPage({ fetchJson, onConfirm }: { fetchJson: FetchJson; onConfirm: ConfirmFn }) {
   const emptyMatrix = () => Object.fromEntries(PROFILE_MODULES.map((m) => [m, { can_view: false, can_query: false, can_write: false, can_delete: false }])) as Record<string, PermFlags>;
   const [profiles, setProfiles] = useState<AdminProfile[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -1412,7 +1414,7 @@ function ProfilesAdminPage({ fetchJson }: { fetchJson: FetchJson }) {
 
   async function remove(target: AdminProfile) {
     const inUse = target.users_count ? ` ${target.users_count} user(s) will fall back to no profile.` : '';
-    if (!window.confirm(`Delete profile "${target.name}"?${inUse}`)) return;
+    if (!(await onConfirm('Delete profile', `Delete profile "${target.name}"?${inUse}`, 'Delete profile', true, target.name))) return;
     setError(null);
     try {
       await fetchJson(`/auth/profiles/${target.profile_id}`, { method: 'DELETE' });
@@ -1643,13 +1645,14 @@ function App() {
   function showPrompt(title: string, defaultValue = ''): Promise<string | null> {
     return new Promise((resolve) => setPromptModal({ title, value: defaultValue, resolve }));
   }
-  const [confirmModal, setConfirmModal] = useState<{ title: string; message: string; confirmLabel: string; danger: boolean; resolve: (value: boolean) => void } | null>(null);
+  const [confirmModal, setConfirmModal] = useState<{ title: string; message: string; confirmLabel: string; danger: boolean; expectedText?: string; typed: string; resolve: (value: boolean) => void } | null>(null);
   // Promise-based drop-in for window.confirm() — same as showPrompt above,
   // backed by the app's own modal instead of the browser's native dialog.
-  // danger=true styles the confirm button red (Trash2 icon) for a
-  // destructive action instead of the default RefreshCw/primary styling.
-  function showConfirm(title: string, message: string, confirmLabel = 'Confirm', danger = false): Promise<boolean> {
-    return new Promise((resolve) => setConfirmModal({ title, message, confirmLabel, danger, resolve }));
+  // danger=true styles the confirm button red (Trash2 icon) for a destructive
+  // action; when expectedText is set, the operator must type it verbatim to
+  // unlock the destructive confirm button.
+  function showConfirm(title: string, message: string, confirmLabel = 'Confirm', danger = false, expectedText?: string): Promise<boolean> {
+    return new Promise((resolve) => setConfirmModal({ title, message, confirmLabel, danger, expectedText, typed: '', resolve }));
   }
   const [newAgentKey, setNewAgentKey] = useState(generateAgentKey);
   const [creatingAgent, setCreatingAgent] = useState(false);
@@ -2220,7 +2223,7 @@ function App() {
   }
 
   async function removeProvider(name: string) {
-    if (!window.confirm(`Delete provider "${name}" and all of its models?`)) return;
+    if (!(await showConfirm('Delete provider', `Delete provider "${name}" and all of its models?`, 'Delete provider', true, name))) return;
     try {
       await fetchJson(`/admin/providers/${encodeURIComponent(name)}`, { method: 'DELETE' });
       await loadAll();
@@ -2526,7 +2529,7 @@ function App() {
   }
 
   async function removeAgent(name: string) {
-    if (!(await showConfirm('Delete agent', `Delete agent "${name}"? Its API key stops working immediately.`, 'Delete', true))) return;
+    if (!(await showConfirm('Delete agent', `Delete agent "${name}"? Its API key stops working immediately.`, 'Delete agent', true, name))) return;
     try {
       await fetchJson(`/admin/agents/${encodeURIComponent(name)}`, { method: 'DELETE' });
       if (selectedAgent === name) setSelectedAgent(null);
@@ -4319,8 +4322,8 @@ function App() {
             </Panel>
           </>
         )}
-        {page === 'users' && authUser.is_admin && <UsersAdminPage fetchJson={fetchJson} currentUsername={authUser.username} />}
-        {page === 'profiles' && authUser.is_admin && <ProfilesAdminPage fetchJson={fetchJson} />}
+        {page === 'users' && authUser.is_admin && <UsersAdminPage fetchJson={fetchJson} currentUsername={authUser.username} onConfirm={showConfirm} />}
+        {page === 'profiles' && authUser.is_admin && <ProfilesAdminPage fetchJson={fetchJson} onConfirm={showConfirm} />}
       </main>
       {promptModal && (
         <div className="modalOverlay" onClick={() => { promptModal.resolve(null); setPromptModal(null); }}>
@@ -4344,20 +4347,44 @@ function App() {
           </div>
         </div>
       )}
-      {confirmModal && (
-        <div className="modalOverlay" onClick={() => { confirmModal.resolve(false); setConfirmModal(null); }}>
-          <div className="modalCard" onClick={(e) => e.stopPropagation()}>
-            <h2><AlertTriangle size={17} /> {confirmModal.title}</h2>
-            <p className="muted">{confirmModal.message}</p>
-            <div className="modalActions">
-              <button className="button secondary" autoFocus onClick={() => { confirmModal.resolve(false); setConfirmModal(null); }}>Cancel</button>
-              <button className={confirmModal.danger ? 'button danger' : 'button'} onClick={() => { confirmModal.resolve(true); setConfirmModal(null); }}>
-                {confirmModal.danger ? <Trash2 size={15} /> : <RefreshCw size={15} />} {confirmModal.confirmLabel}
-              </button>
+      {confirmModal && (() => {
+        const expected = confirmModal.expectedText;
+        const canConfirm = !expected || confirmModal.typed.trim() === expected;
+        const close = (result: boolean) => { confirmModal.resolve(result); setConfirmModal(null); };
+        return (
+          <div className="modalOverlay" role="dialog" aria-modal="true" aria-label={confirmModal.title} onClick={() => close(false)}>
+            <div className="modalCard" onClick={(e) => e.stopPropagation()}>
+              <h2>
+                <AlertTriangle size={17} className={confirmModal.danger ? 'confirmDangerIcon' : undefined} />
+                {confirmModal.title}
+              </h2>
+              <p className="muted">{confirmModal.message}</p>
+              {expected && (
+                <label className="confirmValidationField">
+                  <span>Type <code className="mono confirmExpected">{expected}</code> to confirm</span>
+                  <input
+                    autoFocus
+                    className="mono"
+                    placeholder={expected}
+                    value={confirmModal.typed}
+                    onChange={(e) => setConfirmModal({ ...confirmModal, typed: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') close(false);
+                      if (e.key === 'Enter' && canConfirm) close(true);
+                    }}
+                  />
+                </label>
+              )}
+              <div className="modalActions">
+                <button type="button" className="button secondary" autoFocus={!expected} onClick={() => close(false)}>Cancel</button>
+                <button type="button" className={confirmModal.danger ? 'button danger' : 'button'} disabled={!canConfirm} onClick={() => close(true)}>
+                  {confirmModal.danger ? <Trash2 size={15} /> : <RefreshCw size={15} />} {confirmModal.confirmLabel}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

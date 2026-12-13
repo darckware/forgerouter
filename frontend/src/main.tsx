@@ -9,6 +9,7 @@ import { selectedSubscriptionPlan, selectedSubscriptionPlanName, subscriptionPla
 import { modelIdsForCostClass, allModelIdsForCostClass, nextAgentModelsForToggle, type CostClass } from './agentModelGroups';
 import { agentClientBaseUrl, hermesAgentConfig } from './agentClientConfigs';
 import { generateStrongPassword } from './passwordGenerator';
+import { isNewVersionAvailable } from './appVersion';
 import brandSymbolUrl from './assets/brand/symbol.png';
 
 type ProviderHealth = { provider: string; model_id: string; tier: number; status: string; http_code: number | null; latency_ms: number | null; error_message: string | null; checked_at: string | null; };
@@ -4418,4 +4419,59 @@ function AgentSparkline({ daily }: { daily: AgentDaily[] }) {
 function Metric({ icon, label, value, accent }: { icon: React.ReactNode; label: React.ReactNode; value: string; accent?: string }) { return <div className="metric"><div className={`metricIcon${accent ? ` ${accent}` : ''}`}>{icon}</div><span>{label}</span><strong>{value}</strong></div>; }
 function Panel({ title, meta, extra, children }: { title: React.ReactNode; meta: string; extra?: React.ReactNode; children: React.ReactNode }) { return <section className="panel"><div className="panelHeader"><h2>{title}</h2><div className="panelMeta">{extra}<span>{meta}</span></div></div><div className="table">{children}</div></section>; }
 
-createRoot(document.getElementById('root')!).render(<App />);
+/** Darckware standard top-right toast prompting reload when a new production build is live. */
+function NewVersionBanner() {
+  const [available, setAvailable] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let lastCheck = 0;
+
+    const check = async (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastCheck < 30_000) return;
+      lastCheck = now;
+      if (await isNewVersionAvailable()) {
+        if (active) setAvailable(true);
+      }
+    };
+
+    const interval = window.setInterval(() => void check(true), 300_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void check();
+    };
+    const onFocus = () => void check();
+
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, []);
+
+  if (!available || dismissed) return null;
+
+  return (
+    <div className="updateToast" role="status" aria-live="polite">
+      <span className="updateToastDot" aria-hidden="true" />
+      <div className="updateToastBody">
+        <p className="updateToastTitle">New version available</p>
+        <p className="updateToastText">A new version of ForgeRouter is live. Reload the page to continue with updated data.</p>
+        <div className="updateToastActions">
+          <button type="button" className="updateToastReload" onClick={() => window.location.reload()}>
+            <RefreshCw size={13} /> Reload
+          </button>
+          <button type="button" className="updateToastDismiss" onClick={() => setDismissed(true)}>
+            Later
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(<><NewVersionBanner /><App /></>);

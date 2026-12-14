@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-DEFAULT_FORGEVAULT_URL = "http://host.docker.internal:4200"
+DEFAULT_FORGEVAULT_URL = "https://forgevault.darckware.net"
 
 
 class VaultClientError(RuntimeError):
@@ -47,6 +47,7 @@ def reveal_vault_secret(secret_id: str, timeout: float = 10.0) -> str:
         headers={
             "Authorization": f"Bearer {token}",
             "Accept": "application/json",
+            "User-Agent": "forgerouter/1.0",
         },
         method="GET",
     )

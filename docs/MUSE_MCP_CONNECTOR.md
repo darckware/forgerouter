@@ -1,7 +1,7 @@
 # Conector MCP do ForgeRouter para Meta Muse
 
-> **Status:** Ativo (`docs/MUSE_MCP_CONNECTOR.md`) — versão 1.0.0, 13/12/2026.\
-> **Versão do documento:** 1.0.0 — 13/12/2026\
+> **Status:** Ativo (`docs/MUSE_MCP_CONNECTOR.md`) — versão 1.1.0, 13/12/2026.\
+> **Versão do documento:** 1.1.0 — 13/12/2026\
 > **Escopo:** Integração do agente pessoal **Meta Muse** (e clientes MCP externos) ao **ForgeRouter** via Streamable HTTP (`/mcp`), conforme o padrão Darckware (`/root/project/web-app/docs/MCP_CONNECTOR_STANDARD.md`).\
 > **Aprovado por:** Marcelo Darck (Darckware)
 
@@ -12,6 +12,7 @@
 | Versão | Data | Autor | Descrição |
 | --- | --- | --- | --- |
 | 1.0.0 | 13/12/2026 | Dartan | Documentação operacional do conector MCP do ForgeRouter para Meta Muse, alinhada ao `MCP_CONNECTOR_STANDARD.md` v1.0.0. |
+| 1.1.0 | 13/12/2026 | Dartan | Adicionado fluxo automatizado `add_provider(..., vault_secret_id=...)` lendo chaves direto do ForgeVault (zero `.env` / zero restart) com permissão escopada para `FORGEROUTER_PROVIDER_ADD_AGENTS` (`muse`). |
 
 ---
 
@@ -58,7 +59,11 @@ flowchart LR
 - `provider_health` / `provider_readiness` — saúde e prontidão dos provedores.
 - `recent_routes` / `usage_summary` / `settings_overview` / `model_pricing` — histórico recente, resumo de uso, configurações e preços.
 
-### 3.2. Administração (apenas `FORGEROUTER_ADMIN_AGENTS` ou sessão admin)
+### 3.2. Adição automatizada de provedores via ForgeVault (`FORGEROUTER_PROVIDER_ADD_AGENTS`, padrão `muse`)
+- `add_provider(name, base_url, vault_secret_id, ...)` — busca a chave direto do **ForgeVault** pelo UUID (`FORGEVAULT_URL` + `FORGEVAULT_TOKEN`), descobre e valida os modelos saudáveis e salva o provedor **sem editar `.env` nem reiniciar o container**.
+- **Travas de segurança para `muse`:** bloqueia uso de `api_key_env` (sem acesso ao `.env`), exige `access_type="api_key"` com `vault_secret_id` válido, impede sobrescrever provedores pré-existentes gerenciados por admin e mantém `remove_provider` / `delete_agent` bloqueados.
+
+### 3.3. Administração completa (apenas `FORGEROUTER_ADMIN_AGENTS` ou sessão admin)
 - Gestão de provedores, descoberta/validação de modelos, rescan de saúde, sincronização de preços e `delete_agent` (com confirmação dupla `confirm=True`).
 
 ---

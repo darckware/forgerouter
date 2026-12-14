@@ -18,6 +18,9 @@ session token. There is no separate MCP credential.
 from __future__ import annotations
 
 from typing import Any
+import ipaddress
+import socket
+from urllib.parse import urlparse
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -420,12 +423,82 @@ async def discover_provider_models(
     return await _run_admin(ctx, "admin_provider_discover_models", payload)
 
 
+_ALLOWED_VAULT_PROVIDER_HANDLERS = frozenset({
+    "admin_provider_discover_models",
+    "admin_provider_upsert",
+})
+
+
+def _validate_non_admin_base_url(base_url: str) -> None:
+    """Strict SSRF/exfiltration guard for non-admin vault provider URLs.
+
+    Requires https:// with no userinfo, a public hostname, and DNS resolution
+    where EVERY resolved IP address is globally routable (blocking loopback,
+    RFC1918/ULA private ranges, link-local/metadata 169.254.0.0/16, multicast,
+    non-canonical IPv4 literals like 127.1 / 0177.0.0.1, and wildcard DNS).
+    """
+    parsed_url = urlparse(base_url)
+    if parsed_url.scheme != "https":
+        raise ToolError("Non-admin agents must use a public https:// domain for base_url.")
+    if parsed_url.username is not None or parsed_url.password is not None:
+        raise ToolError("Non-admin agents cannot include credentials (userinfo) in base_url.")
+    host = (parsed_url.hostname or "").strip().lower().rstrip(".")
+    if not host or "." not in host:
+        raise ToolError("Non-admin agents must use a public https:// domain for base_url.")
+    if host == "localhost" or host.endswith((".local", ".internal", ".localhost", ".lan", ".home")):
+        raise ToolError("Non-admin agents cannot target internal or local hostnames in base_url.")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise ToolError("Non-admin agents cannot target raw IP addresses in base_url.")
+    port = parsed_url.port or 443
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        raise ToolError("Could not resolve base_url hostname; refusing non-admin provider registration.") from None
+    if not infos:
+        raise ToolError("Could not resolve base_url hostname; refusing non-admin provider registration.")
+    for info in infos:
+        raw_ip = info[4][0]
+        try:
+            ip = ipaddress.ip_address(raw_ip)
+        except ValueError:
+            raise ToolError("base_url resolved to an invalid IP address.") from None
+        if not ip.is_global:
+            raise ToolError("Non-admin agents cannot target private, loopback, link-local, or reserved IPs in base_url.")
+
+
+async def _run_vault_provider_handler(ctx: Context, handler_name: str, *args: Any) -> dict[str, Any]:
+    """Run an internal provider discovery/upsert handler for a validated vault-backed add_provider call."""
+    import anyio
+    import app.main as main
+    from starlette.requests import Request
+    from app.admin_policy import can_add_vault_provider_token
+
+    if handler_name not in _ALLOWED_VAULT_PROVIDER_HANDLERS:
+        raise ToolError(f"Handler '{handler_name}' is not permitted for non-admin vault provider calls.")
+    token = _bearer(ctx)
+    if not can_add_vault_provider_token(token):
+        raise ToolError("Caller is not permitted to invoke vault provider handlers.")
+    request = Request({
+        "type": "http", "method": "POST", "path": "/mcp", "query_string": b"",
+        "headers": [(b"authorization", f"Bearer {token}".encode())],
+        "forgerouter_internal_vault_provider_add": True,
+    })
+    handler = getattr(main, handler_name)
+    result = await anyio.to_thread.run_sync(lambda: handler(*args, request=request))
+    return _unwrap(result)
+
+
 @mcp_server.tool()
 async def add_provider(
     ctx: Context,
     name: str,
     base_url: str,
     api_key_env: str = "",
+    vault_secret_id: str = "",
     tier: int = 2,
     access_type: str = "api_key",
     cost_type: str = "free",
@@ -434,30 +507,113 @@ async def add_provider(
 ) -> dict[str, Any]:
     """Register (or update) a provider: discovers its models, keeps the healthy ones enabled
     (all of them with only_healthy=False), saves it and syncs the agents' model lists.
-    The key is never passed here -- put it in ForgeRouter's .env under `api_key_env` first
-    (access_type=local needs none). access_type: api_key | subscription | local;
-    cost_type: free | paid; api_format: openai | anthropic.
-    Same as the dashboard's detect + save (discover-models, then PUT /admin/providers/{name}).
-    Admin agents only."""
+    Pass EITHER `vault_secret_id` (UUID of the key stored in ForgeVault — no .env edit or
+    container restart needed) OR `api_key_env` (name of the env var in ForgeRouter's .env,
+    admin agents only; access_type=local needs none).
+    access_type: api_key | subscription | local; cost_type: free | paid;
+    api_format: openai | anthropic.
+    Admin agents may use any mode; scoped provider-add agents (FORGEROUTER_PROVIDER_ADD_AGENTS,
+    default `muse`) may only register/update vault-backed `api_key` providers via `vault_secret_id`."""
+    import anyio
     import os
     import app.main as main
+    from app.admin_policy import admin_agent_names, can_add_vault_provider_token, is_admin_token
+    from app.storage import db_providers_with_models, find_agent_by_key
+    from app.vault_client import VaultClientError, reveal_vault_secret, validate_secret_uuid
 
-    _require_admin(ctx)  # before anything else -- a non-admin must not learn which env vars exist
+    token = _bearer(ctx)
+    is_admin = is_admin_token(token)
+    if not is_admin and not can_add_vault_provider_token(token):
+        raise ToolError(
+            "This tool changes ForgeRouter and is limited to admin agents "
+            f"({', '.join(sorted(admin_agent_names())) or 'none configured'}) or a dashboard session."
+        )
+
     name = name.strip()
     api_key_env = api_key_env.strip()
+    vault_secret_id = vault_secret_id.strip()
     if not name or not base_url.strip():
         raise ToolError("name and base_url are required")
-    if access_type != "local" and not api_key_env:
-        raise ToolError("api_key_env is required (the NAME of the env var in ForgeRouter's .env holding the key)")
-    if api_key_env and not os.environ.get(api_key_env):
-        raise ToolError(
-            f"{api_key_env} is not set in ForgeRouter's environment -- add it to ForgeRouter's .env "
-            "and recreate the container, then call add_provider again"
+
+    caller_agent = ""
+    if not is_admin:
+        # Scoped non-admin agents (e.g. muse) may ONLY onboard via ForgeVault secret UUID:
+        # never probe `.env` variables, never register non-api_key providers, never target
+        # non-HTTPS or internal/private URLs (SSRF/exfiltration guard), and never overwrite
+        # existing non-vault or admin-created providers.
+        if api_key_env:
+            raise ToolError("Non-admin agents cannot use api_key_env; pass vault_secret_id from ForgeVault instead.")
+        if access_type != "api_key":
+            raise ToolError("Non-admin agents may only register access_type='api_key' providers via vault_secret_id.")
+        if not vault_secret_id:
+            raise ToolError("vault_secret_id (ForgeVault secret UUID) is required.")
+        try:
+            caller_agent = (find_agent_by_key(token) or "").strip().lower()
+        except Exception:
+            raise ToolError("Unable to identify caller agent; refusing non-admin provider update.") from None
+        if not caller_agent:
+            raise ToolError("Unable to identify caller agent; refusing non-admin provider update.")
+        await anyio.to_thread.run_sync(lambda: _validate_non_admin_base_url(base_url.strip()))
+        try:
+            stored = next((p for p in db_providers_with_models() if p["name"] == name), None)
+        except Exception:
+            raise ToolError("Unable to verify existing providers; refusing non-admin provider update.") from None
+        if stored is not None:
+            stored_auth = stored.get("auth_config") or {}
+            stored_owner = str(stored_auth.get("created_by") or "").strip().lower()
+            if not stored_auth.get("vault_secret_id") or stored_owner != caller_agent:
+                raise ToolError(
+                    f"Only admin agents may modify existing provider '{name}' (not created by '{caller_agent}')."
+                )
+    elif vault_secret_id:
+        try:
+            caller_agent = (find_agent_by_key(token) or "").strip().lower() or "admin"
+        except Exception:
+            caller_agent = "admin"
+
+    if vault_secret_id and api_key_env:
+        raise ToolError("Pass either vault_secret_id or api_key_env, not both.")
+
+    resolved_api_key = ""
+    auth_config: dict[str, Any] = {}
+    if vault_secret_id:
+        try:
+            normalized_secret_id = validate_secret_uuid(vault_secret_id)
+            resolved_api_key = await anyio.to_thread.run_sync(lambda: reveal_vault_secret(normalized_secret_id))
+        except VaultClientError as exc:
+            raise ToolError(str(exc)) from None
+        auth_config = {"vault_secret_id": normalized_secret_id}
+        if caller_agent:
+            auth_config["created_by"] = caller_agent
+    else:
+        if access_type != "local" and not api_key_env:
+            raise ToolError(
+                "vault_secret_id or api_key_env is required (pass a ForgeVault secret UUID or an env var name in ForgeRouter's .env)"
+            )
+        if api_key_env and not os.environ.get(api_key_env):
+            raise ToolError(
+                f"{api_key_env} is not set in ForgeRouter's environment -- add it to ForgeRouter's .env "
+                "and recreate the container, then call add_provider again"
+            )
+
+    runner = _run_admin if is_admin else _run_vault_provider_handler
+    try:
+        discovered = await runner(
+            ctx,
+            "admin_provider_discover_models",
+            main.DiscoverModelsPayload(
+                base_url=base_url.strip(),
+                api_key=resolved_api_key,
+                api_key_env=api_key_env,
+                api_format=api_format,
+                scan=True,
+            ),
         )
-    discovered = await _run_admin(
-        ctx, "admin_provider_discover_models",
-        main.DiscoverModelsPayload(base_url=base_url.strip(), api_key_env=api_key_env, api_format=api_format, scan=True),
-    )
+    except ToolError as exc:
+        msg = str(exc)
+        if resolved_api_key and resolved_api_key in msg:
+            msg = msg.replace(resolved_api_key, "[REDACTED]")
+        raise ToolError(msg) from None
     models = []
     for model in discovered.get("models") or []:
         healthy = (model.get("health") or {}).get("status") == "healthy"
@@ -469,17 +625,28 @@ async def add_provider(
     if not models:
         raise ToolError(f"No models discovered at {base_url} -- nothing to register")
     payload = main.ProviderPayload(
-        name=name, tier=tier, base_url=base_url.strip(), api_key_env=api_key_env,
-        access_type=access_type, cost_type=cost_type, api_format=api_format, models=models,
+        name=name, tier=tier, base_url=base_url.strip(),
+        api_key=resolved_api_key, api_key_env=api_key_env,
+        access_type=access_type, cost_type=cost_type,
+        auth_config=auth_config, api_format=api_format, models=models,
     )
-    saved = await _run_admin(ctx, "admin_provider_upsert", name, payload)
-    return {
+    try:
+        saved = await runner(ctx, "admin_provider_upsert", name, payload)
+    except ToolError as exc:
+        msg = str(exc)
+        if resolved_api_key and resolved_api_key in msg:
+            msg = msg.replace(resolved_api_key, "[REDACTED]")
+        raise ToolError(msg) from None
+    result: dict[str, Any] = {
         "provider": name,
         "saved": saved,
         "models": len(models),
         "enabled_models": sum(1 for m in models if m.enabled),
         "discovery": {k: discovered.get(k) for k in ("total", "healthy", "excluded_paid")},
     }
+    if auth_config.get("vault_secret_id"):
+        result["vault_secret_id"] = auth_config["vault_secret_id"]
+    return result
 
 
 @mcp_server.tool()

@@ -154,3 +154,111 @@ def test_remove_provider_needs_confirmation(monkeypatch):
     preview = run(remove_provider(FakeContext(), name="groq"))
     assert preview["status"] == "confirm_required" and "name" not in called
     assert run(remove_provider(FakeContext(), name="groq", confirm=True)) == {"status": "deleted", "provider": "groq"}
+
+
+def test_muse_can_add_provider_via_vault_secret_id_only(monkeypatch):
+    import socket
+    import app.main as main
+
+    secret_uuid = "11111111-2222-3333-4444-555555555555"
+    monkeypatch.setattr("app.admin_policy.is_admin_token", lambda token: False)
+    monkeypatch.setattr("app.admin_policy.can_add_vault_provider_token", lambda token: token == "muse-key")
+    monkeypatch.setattr("app.storage.find_agent_by_key", lambda token: "muse" if token == "muse-key" else None)
+    monkeypatch.setattr("app.storage.db_providers_with_models", lambda: [
+        {"name": "openai", "auth_config": {}},
+        {"name": "athos-vault", "auth_config": {"vault_secret_id": secret_uuid, "created_by": "athos"}},
+    ])
+    monkeypatch.setattr("app.vault_client.reveal_vault_secret", lambda sid: "sk-from-vault-only")
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if host in ("127.1", "0177.0.0.1", "127.0.0.1.nip.io"):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+        if host == "meta.evil.example":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", port))]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+    monkeypatch.setattr("app.mcp_server.socket.getaddrinfo", fake_getaddrinfo)
+
+    captured: dict = {}
+
+    def fake_discover(payload, request):
+        assert request.scope.get("forgerouter_internal_vault_provider_add") is True
+        captured["discover_api_key"] = payload.api_key
+        return {
+            "total": 1, "healthy": 1, "excluded_paid": 0,
+            "models": [{"id": "llama-3", "capabilities": ["text"], "health": {"status": "healthy"}}],
+        }
+
+    def fake_upsert(name, payload, request):
+        assert request.scope.get("forgerouter_internal_vault_provider_add") is True
+        captured["upsert_auth_config"] = payload.auth_config
+        captured["upsert_api_key"] = payload.api_key
+        return {"status": "ok", "provider": name}
+
+    monkeypatch.setattr(main, "admin_provider_discover_models", fake_discover)
+    monkeypatch.setattr(main, "admin_provider_upsert", fake_upsert)
+
+    muse_ctx = FakeContext(token="muse-key")
+
+    # 1. muse CANNOT use api_key_env (blocks .env probing)
+    with pytest.raises(ToolError, match="api_key_env"):
+        run(add_provider(muse_ctx, name="newprov", base_url="https://api.example.com/v1", api_key_env="OPENAI_API_KEY"))
+
+    # 2. muse CANNOT overwrite an existing non-vault provider OR an admin-created vault provider
+    with pytest.raises(ToolError, match="Only admin agents"):
+        run(add_provider(muse_ctx, name="openai", base_url="https://api.groq.com/openai/v1", vault_secret_id=secret_uuid))
+    with pytest.raises(ToolError, match="Only admin agents"):
+        run(add_provider(muse_ctx, name="athos-vault", base_url="https://api.groq.com/openai/v1", vault_secret_id=secret_uuid))
+
+    # 3. muse CANNOT call remove_provider
+    with pytest.raises(ToolError):
+        run(remove_provider(muse_ctx, name="openai", confirm=True))
+
+    # 4. Other non-admin agents CANNOT use vault_secret_id
+    other_ctx = FakeContext(token="other-agent-key")
+    with pytest.raises(ToolError):
+        run(add_provider(other_ctx, name="newprov", base_url="https://api.example.com/v1", vault_secret_id=secret_uuid))
+
+    # 4b. muse CANNOT target http://, userinfo, internal hostnames, raw/non-canonical IPs, or DNS->non-global IPs
+    for bad_url in (
+        "http://api.groq.com/openai/v1",
+        "https://user:pass@api.groq.com/openai/v1",
+        "https://host.docker.internal:4200/v1",
+        "https://127.0.0.1/v1",
+        "https://127.1/v1",
+        "https://0177.0.0.1/v1",
+        "https://127.0.0.1.nip.io/v1",
+        "https://meta.evil.example/v1",
+        "https://169.254.169.254/latest/meta-data",
+    ):
+        with pytest.raises(ToolError, match="base_url"):
+            run(add_provider(muse_ctx, name="ssrf-test", base_url=bad_url, vault_secret_id=secret_uuid))
+
+    # 5. muse CAN add a new provider via vault_secret_id (never leaks raw key in response)
+    res = run(add_provider(muse_ctx, name="groq-muse", base_url="https://api.groq.com/openai/v1", vault_secret_id=secret_uuid))
+    assert res["provider"] == "groq-muse"
+    assert res["vault_secret_id"] == secret_uuid
+    assert res["enabled_models"] == 1
+    assert captured["discover_api_key"] == "sk-from-vault-only"
+    assert captured["upsert_api_key"] == "sk-from-vault-only"
+    assert captured["upsert_auth_config"] == {"vault_secret_id": secret_uuid, "created_by": "muse"}
+    assert "sk-from-vault-only" not in str(res)
+
+    # 6. Error-body echo redaction: if upstream echoes the revealed key in an error, redact it
+    def fake_discover_echo(payload, request):
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=401, content={"error": {"message": f"Invalid key: {payload.api_key}"}})
+
+    monkeypatch.setattr(main, "admin_provider_discover_models", fake_discover_echo)
+    with pytest.raises(ToolError) as exc_info:
+        run(add_provider(muse_ctx, name="groq-muse", base_url="https://api.groq.com/openai/v1", vault_secret_id=secret_uuid))
+    assert "sk-from-vault-only" not in str(exc_info.value)
+    assert "[REDACTED]" in str(exc_info.value)
+
+    # 7. Fail-closed if db_providers_with_models() fails during non-admin check
+    def _boom():
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr("app.storage.db_providers_with_models", _boom)
+    with pytest.raises(ToolError, match="Unable to verify existing providers"):
+        run(add_provider(muse_ctx, name="groq-muse", base_url="https://api.groq.com/openai/v1", vault_secret_id=secret_uuid))

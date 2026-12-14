@@ -3519,9 +3519,10 @@ def _discover_provider_models(
 
 @app.post("/admin/providers/discover-models")
 def admin_provider_discover_models(payload: DiscoverModelsPayload, request: Request):
-    auth_error = require_admin(request)
-    if auth_error:
-        return auth_error
+    if not request.scope.get("forgerouter_internal_vault_provider_add"):
+        auth_error = require_admin(request)
+        if auth_error:
+            return auth_error
     base_url = payload.base_url.strip()
     api_key = payload.api_key.strip()
     api_key_env = payload.api_key_env.strip()
@@ -3809,9 +3810,10 @@ def admin_provider_resync(request: Request):
 
 @app.put("/admin/providers/{name}")
 def admin_provider_upsert(name: str, payload: ProviderPayload, request: Request):
-    auth_error = require_admin(request)
-    if auth_error:
-        return auth_error
+    if not request.scope.get("forgerouter_internal_vault_provider_add"):
+        auth_error = require_admin(request)
+        if auth_error:
+            return auth_error
     if payload.name != name:
         return JSONResponse(
             status_code=400,

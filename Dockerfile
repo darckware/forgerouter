@@ -28,6 +28,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY VERSION ./VERSION
+COPY CHANGELOG.md ./CHANGELOG.md
 COPY app ./app
 COPY config ./config
 COPY db ./db

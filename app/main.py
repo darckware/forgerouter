@@ -22,6 +22,26 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from app.context_policy import partition_candidates, serviceable_candidates
+from app.ip_access import (
+    INTERNAL_NETWORK_CIDRS,
+    VALID_ACTIONS,
+    VALID_MODES,
+    VALID_RULE_SCOPES,
+    VALID_SCOPES,
+    IpAccessMiddleware,
+    check_login_rate_limit,
+    clear_login_failures,
+    enqueue_ip_access_event,
+    evaluate_ip_access,
+    extract_client_and_peer_ip,
+    invalidate_ip_policy_cache,
+    is_ip_control_disabled,
+    is_loopback_cidr,
+    join_raw_headers,
+    load_cached_policy_snapshot,
+    normalize_cidr,
+    record_login_failure,
+)
 from app.demand import DEMAND_INFO, DEMANDS, VIRTUAL_MODELS, _message_text, default_chain, messages_have_audio, messages_have_images, resolve_demand
 from app.mcp_server import mcp_server
 from app.normalize import count_tokens, normalize_messages, truncate_messages
@@ -41,6 +61,11 @@ from app.deploy_config import apply_agent_deploy_config
 from app import response_cache
 from app.tool_rescue import rescue_tool_calls
 from app.validation.health import detect_silent_failure
+from app.versioning import (
+    build_version_payload,
+    latest_bundled_migration as _versioning_latest_migration,
+    read_version as _versioning_read_version,
+)
 from app.storage import (
     agent_allowed_models,
     archive_old_route_events,
@@ -108,6 +133,20 @@ from app.storage import (
     sync_agent_model_associations,
     associate_all_healthy_models_to_all_agents,
     upsert_provider,
+    ensure_ip_access_tables,
+    list_ip_access_policies,
+    upsert_ip_access_policy,
+    list_ip_access_rules,
+    create_ip_access_rule,
+    update_ip_access_rule,
+    delete_ip_access_rule,
+    record_ip_access_event,
+    list_ip_access_events,
+    count_ip_blocked_24h,
+    touch_session_activity,
+    list_active_sessions,
+    revoke_session_by_id,
+    revoke_other_sessions,
 )
 from app.validation.scanner import build_scan_payload, scan_registry
 
@@ -130,6 +169,10 @@ async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: ARG001
     # failure here must never break startup (same "DB failures never break routing"
     # rule as every other persistence call).
     if os.environ.get("DATABASE_URL"):
+        try:
+            ensure_ip_access_tables()
+        except Exception:
+            pass
         from app.health_watchdog import note_check
 
         async def _run() -> None:
@@ -165,7 +208,7 @@ _DOCS_ENABLED_ENVIRONMENTS = {"development", "dev", "homolog", "homologacao", "s
 _docs_enabled = os.environ.get("APP_ENV", "").strip().lower() in _DOCS_ENABLED_ENVIRONMENTS
 app = FastAPI(
     title="ForgeRouter",
-    version="0.1.0",
+    version=_versioning_read_version(),
     lifespan=_lifespan,
     docs_url="/docs" if _docs_enabled else None,
     redoc_url="/redoc" if _docs_enabled else None,
@@ -473,6 +516,7 @@ class _NormalizeMcpPathMiddleware:
 
 
 app.add_middleware(_NormalizeMcpPathMiddleware)
+app.add_middleware(IpAccessMiddleware)
 
 
 @app.get("/")
@@ -485,10 +529,7 @@ def frontend_index():
     return {"service": "ForgeRouter", "dashboard": "not_built"}
 
 def _read_version() -> str:
-    try:
-        return Path("VERSION").read_text(encoding="utf-8").strip()
-    except Exception:
-        return "unknown"
+    return _versioning_read_version()
 
 
 @app.get("/health")
@@ -1985,6 +2026,8 @@ def require_admin(request: Request) -> JSONResponse | None:
     if token:
         try:
             if session_user(token):
+                client_ip, _ = _request_client_ip(request)
+                touch_session_activity(token, client_ip=client_ip, user_agent=request.headers.get("user-agent", ""))
                 return None
         except Exception:
             pass
@@ -2052,8 +2095,41 @@ def bearer_token(request: Request) -> str:
     return authorization[len("Bearer "):].strip() if authorization.startswith("Bearer ") else ""
 
 
+def _request_client_ip(request: Request) -> tuple[str, str]:
+    peer = request.client.host if request.client else None
+    headers = join_raw_headers(list(request.headers.raw))
+    return extract_client_and_peer_ip(peer, headers)
+
+
 @app.post("/auth/login")
-def auth_login(payload: LoginPayload):
+def auth_login(payload: LoginPayload, request: Request):
+    client_ip, peer_ip = _request_client_ip(request)
+    username = payload.username.strip()[:128]
+    ua = request.headers.get("user-agent", "")
+
+    blocked, retry_after = check_login_rate_limit(client_ip, username)
+    if blocked:
+        enqueue_ip_access_event(
+            client_ip=client_ip,
+            peer_ip=peer_ip,
+            method="POST",
+            path="/auth/login",
+            scope="admin",
+            reason="login_rate_limited",
+            user_agent=ua[:300],
+        )
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+            content={
+                "error": {
+                    "message": f"Too many failed login attempts. Try again in {retry_after}s.",
+                    "type": "rate_limited",
+                    "retry_after": retry_after,
+                }
+            },
+        )
+
     if not _verify_recaptcha(payload.recaptcha_token):
         return JSONResponse(
             status_code=400,
@@ -2061,18 +2137,23 @@ def auth_login(payload: LoginPayload):
         )
     try:
         ensure_default_user()
-        user = authenticate_user(payload.username.strip(), payload.password)
+        user = authenticate_user(username, payload.password)
     except Exception:
         return JSONResponse(
             status_code=503,
             content={"error": {"message": "Login store unavailable (database unreachable)", "type": "auth_store_unavailable"}},
         )
     if not user:
+        record_login_failure(client_ip, username)
         return JSONResponse(
             status_code=401,
             content={"error": {"message": "Invalid username or password", "type": "invalid_credentials"}},
         )
-    token = create_session(user["user_id"])
+    clear_login_failures(client_ip, username)
+    try:
+        token = create_session(user["user_id"], ip_address=client_ip, user_agent=ua)
+    except TypeError:
+        token = create_session(user["user_id"])
     return {
         "token": token,
         "username": user["username"],
@@ -2106,7 +2187,11 @@ def auth_sso(request: Request):
         user = first_user()
         if not user:
             raise RuntimeError("no dashboard user")
-        token = create_session(user["user_id"], days=1)
+        client_ip, _ = _request_client_ip(request)
+        try:
+            token = create_session(user["user_id"], days=1, ip_address=client_ip, user_agent=request.headers.get("user-agent", "ForgeHub-SSO"))
+        except TypeError:
+            token = create_session(user["user_id"], days=1)
     except Exception:
         return JSONResponse(
             status_code=503,
@@ -2117,8 +2202,9 @@ def auth_sso(request: Request):
 
 @app.get("/auth/me")
 def auth_me(request: Request):
+    tok = bearer_token(request)
     try:
-        user = session_user(bearer_token(request))
+        user = session_user(tok)
     except Exception:
         user = None
     if not user:
@@ -2126,6 +2212,8 @@ def auth_me(request: Request):
             status_code=401,
             content={"error": {"message": "Invalid or expired session", "type": "invalid_session"}},
         )
+    client_ip, _ = _request_client_ip(request)
+    touch_session_activity(tok, client_ip=client_ip, user_agent=request.headers.get("user-agent", ""))
     return {
         "username": user["username"],
         "must_change_password": user["must_change_password"],
@@ -2244,11 +2332,16 @@ def auth_me_update(payload: MeUpdatePayload, request: Request):
 
 
 def _admin_user(request: Request) -> dict | None:
+    tok = bearer_token(request)
     try:
-        user = session_user(bearer_token(request))
+        user = session_user(tok)
     except Exception:
         return None
-    return user if user and user.get("is_admin") else None
+    if user and user.get("is_admin"):
+        client_ip, _ = _request_client_ip(request)
+        touch_session_activity(tok, client_ip=client_ip, user_agent=request.headers.get("user-agent", ""))
+        return user
+    return None
 
 
 _ADMIN_DENIED = {"error": {"message": "Administrator session required", "type": "admin_required"}}
@@ -2439,6 +2532,337 @@ def auth_profiles_delete(profile_id: int, request: Request):
     if not delete_profile(profile_id):
         return JSONResponse(status_code=404, content={"error": {"message": "Profile not found", "type": "not_found"}})
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Access Security module: IP/CIDR policy management + active session monitoring
+# Strictly administrator-only (`_admin_user` -> 403 otherwise).
+# ---------------------------------------------------------------------------
+
+
+class IpPolicyScopePayload(BaseModel):
+    scope: str
+    mode: str
+    allow_internal_networks: bool = True
+
+
+class IpRuleCreatePayload(BaseModel):
+    cidr: str
+    action: str = "allow"
+    scope: str = "llm"
+    description: str = ""
+
+
+class IpRuleUpdatePayload(BaseModel):
+    enabled: bool | None = None
+    description: str | None = None
+
+
+class IpTestPayload(BaseModel):
+    ip: str
+    scope: str = "llm"
+
+
+class RevokeOtherSessionsPayload(BaseModel):
+    user_id: int | None = None
+
+
+def _load_live_policy_snapshot_for_mutation() -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """Always read live DB state before mutation lockout checks (never stale 5s cache)."""
+    if not os.environ.get("DATABASE_URL"):
+        return load_cached_policy_snapshot()
+    return list_ip_access_policies(), list_ip_access_rules()
+
+
+def _would_lock_out_caller(
+    *,
+    client_ip: str,
+    peer_ip: str,
+    policies: dict[str, dict[str, Any]],
+    rules: list[dict[str, Any]],
+) -> bool:
+    decision = evaluate_ip_access(
+        client_ip=client_ip,
+        peer_ip=peer_ip,
+        scope="admin",
+        policies=policies,
+        rules=rules,
+        ignore_env_disable=True,
+    )
+    return not decision.allowed
+
+
+@app.get("/admin/security/ip-policy")
+def admin_security_ip_policy_get(request: Request):
+    if not _admin_user(request):
+        return JSONResponse(status_code=403, content=_ADMIN_DENIED)
+    client_ip, peer_ip = _request_client_ip(request)
+    policies, rules = load_cached_policy_snapshot()
+    try:
+        blocked_24h = count_ip_blocked_24h() if os.environ.get("DATABASE_URL") else 0
+    except Exception:
+        blocked_24h = 0
+    return {
+        "current_ip": client_ip,
+        "peer_ip": peer_ip,
+        "disabled_by_env": is_ip_control_disabled(),
+        "internal_networks": list(INTERNAL_NETWORK_CIDRS),
+        "policies": policies,
+        "rules": rules,
+        "stats": {
+            "blocked_24h": blocked_24h,
+            "total_rules": len(rules),
+            "enabled_rules": sum(1 for r in rules if r.get("enabled", True)),
+        },
+    }
+
+
+@app.put("/admin/security/ip-policy/scope")
+def admin_security_ip_policy_scope_put(payload: IpPolicyScopePayload, request: Request):
+    if not _admin_user(request):
+        return JSONResponse(status_code=403, content=_ADMIN_DENIED)
+    if payload.scope not in VALID_SCOPES:
+        return JSONResponse(status_code=400, content={"error": {"message": f"Invalid scope '{payload.scope}'", "type": "invalid_scope"}})
+    if payload.mode not in VALID_MODES:
+        return JSONResponse(status_code=400, content={"error": {"message": f"Invalid mode '{payload.mode}'", "type": "invalid_mode"}})
+
+    client_ip, peer_ip = _request_client_ip(request)
+    try:
+        policies, rules = _load_live_policy_snapshot_for_mutation()
+    except Exception:
+        return JSONResponse(status_code=503, content={"error": {"message": "Security policy store unavailable", "type": "store_unavailable"}})
+    simulated_policies = {k: dict(v) for k, v in policies.items()}
+    simulated_policies[payload.scope] = {
+        "scope": payload.scope,
+        "mode": payload.mode,
+        "allow_internal_networks": bool(payload.allow_internal_networks),
+    }
+    if payload.scope == "admin" and _would_lock_out_caller(
+        client_ip=client_ip,
+        peer_ip=peer_ip,
+        policies=simulated_policies,
+        rules=rules,
+    ):
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": {
+                    "message": f"Blocked to prevent self-lockout: your current IP ({client_ip}) must be allowed on 'admin' before switching to allowlist_only.",
+                    "type": "self_lockout_prevented",
+                }
+            },
+        )
+
+    saved = upsert_ip_access_policy(payload.scope, payload.mode, payload.allow_internal_networks)
+    invalidate_ip_policy_cache()
+    return {"policy": saved}
+
+
+@app.post("/admin/security/ip-rules")
+def admin_security_ip_rules_create(payload: IpRuleCreatePayload, request: Request):
+    admin = _admin_user(request)
+    if not admin:
+        return JSONResponse(status_code=403, content=_ADMIN_DENIED)
+    if payload.action not in VALID_ACTIONS:
+        return JSONResponse(status_code=400, content={"error": {"message": f"Invalid action '{payload.action}'", "type": "invalid_action"}})
+    if payload.scope not in VALID_RULE_SCOPES:
+        return JSONResponse(status_code=400, content={"error": {"message": f"Invalid scope '{payload.scope}'", "type": "invalid_scope"}})
+    try:
+        canonical_cidr = normalize_cidr(payload.cidr)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"error": {"message": str(exc), "type": "invalid_cidr"}})
+
+    if payload.action == "deny":
+        # Never allow blocking localhost loopback
+        if is_loopback_cidr(canonical_cidr):
+            return JSONResponse(
+                status_code=400,
+                content={"error": {"message": "Cannot create a deny rule covering server loopback (127.0.0.1 / ::1).", "type": "loopback_protected"}},
+            )
+        client_ip, peer_ip = _request_client_ip(request)
+        try:
+            policies, rules = _load_live_policy_snapshot_for_mutation()
+        except Exception:
+            return JSONResponse(status_code=503, content={"error": {"message": "Security policy store unavailable", "type": "store_unavailable"}})
+        simulated_rules = list(rules) + [
+            {"rule_id": -1, "cidr": canonical_cidr, "action": "deny", "scope": payload.scope, "enabled": True}
+        ]
+        if payload.scope in ("admin", "all") and _would_lock_out_caller(
+            client_ip=client_ip,
+            peer_ip=peer_ip,
+            policies=policies,
+            rules=simulated_rules,
+        ):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "error": {
+                        "message": f"Blocked to prevent self-lockout: rule {canonical_cidr} would block your own current IP ({client_ip}).",
+                        "type": "self_lockout_prevented",
+                    }
+                },
+            )
+
+    try:
+        rule = create_ip_access_rule(
+            cidr=canonical_cidr,
+            action=payload.action,
+            scope=payload.scope,
+            description=payload.description,
+            created_by=admin.get("username"),
+        )
+    except Exception as exc:
+        if "unique" in str(exc).lower() or "duplicate" in str(exc).lower():
+            return JSONResponse(
+                status_code=409,
+                content={"error": {"message": f"Rule ({canonical_cidr}, {payload.action}, {payload.scope}) already exists.", "type": "duplicate_rule"}},
+            )
+        raise
+    invalidate_ip_policy_cache()
+    return {"rule": rule}
+
+
+@app.patch("/admin/security/ip-rules/{rule_id}")
+def admin_security_ip_rules_update(rule_id: int, payload: IpRuleUpdatePayload, request: Request):
+    if not _admin_user(request):
+        return JSONResponse(status_code=403, content=_ADMIN_DENIED)
+
+    client_ip, peer_ip = _request_client_ip(request)
+    try:
+        policies, rules = _load_live_policy_snapshot_for_mutation()
+    except Exception:
+        return JSONResponse(status_code=503, content={"error": {"message": "Security policy store unavailable", "type": "store_unavailable"}})
+    if payload.enabled is not None:
+        target_rule = next((r for r in rules if r.get("rule_id") == rule_id), None)
+        if target_rule and payload.enabled and target_rule.get("action") == "deny" and is_loopback_cidr(target_rule["cidr"]):
+            return JSONResponse(
+                status_code=400,
+                content={"error": {"message": "Cannot enable a deny rule covering server loopback (127.0.0.1 / ::1).", "type": "loopback_protected"}},
+            )
+        simulated_rules = [
+            (dict(r, enabled=bool(payload.enabled)) if r.get("rule_id") == rule_id else r)
+            for r in rules
+        ]
+        if _would_lock_out_caller(
+            client_ip=client_ip,
+            peer_ip=peer_ip,
+            policies=policies,
+            rules=simulated_rules,
+        ):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "error": {
+                        "message": f"Blocked to prevent self-lockout: this change would block your own current IP ({client_ip}) on admin.",
+                        "type": "self_lockout_prevented",
+                    }
+                },
+            )
+
+    updated = update_ip_access_rule(rule_id, enabled=payload.enabled, description=payload.description)
+    if not updated:
+        return JSONResponse(status_code=404, content={"error": {"message": "Rule not found", "type": "not_found"}})
+    invalidate_ip_policy_cache()
+    return {"rule": updated}
+
+
+@app.delete("/admin/security/ip-rules/{rule_id}")
+def admin_security_ip_rules_delete(rule_id: int, request: Request):
+    if not _admin_user(request):
+        return JSONResponse(status_code=403, content=_ADMIN_DENIED)
+
+    client_ip, peer_ip = _request_client_ip(request)
+    try:
+        policies, rules = _load_live_policy_snapshot_for_mutation()
+    except Exception:
+        return JSONResponse(status_code=503, content={"error": {"message": "Security policy store unavailable", "type": "store_unavailable"}})
+    simulated_rules = [r for r in rules if r.get("rule_id") != rule_id]
+    if _would_lock_out_caller(
+        client_ip=client_ip,
+        peer_ip=peer_ip,
+        policies=policies,
+        rules=simulated_rules,
+    ):
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": {
+                    "message": f"Blocked to prevent self-lockout: deleting this rule would block your own current IP ({client_ip}) on admin.",
+                    "type": "self_lockout_prevented",
+                }
+            },
+        )
+
+    if not delete_ip_access_rule(rule_id):
+        return JSONResponse(status_code=404, content={"error": {"message": "Rule not found", "type": "not_found"}})
+    invalidate_ip_policy_cache()
+    return {"ok": True}
+
+
+@app.post("/admin/security/ip-test")
+def admin_security_ip_test(payload: IpTestPayload, request: Request):
+    if not _admin_user(request):
+        return JSONResponse(status_code=403, content=_ADMIN_DENIED)
+    if payload.scope not in VALID_SCOPES:
+        return JSONResponse(status_code=400, content={"error": {"message": f"Invalid scope '{payload.scope}'", "type": "invalid_scope"}})
+    policies, rules = load_cached_policy_snapshot()
+    decision = evaluate_ip_access(
+        client_ip=payload.ip.strip(),
+        peer_ip="simulator",
+        scope=payload.scope,
+        policies=policies,
+        rules=rules,
+    )
+    return {
+        "allowed": decision.allowed,
+        "scope": decision.scope,
+        "ip": decision.client_ip,
+        "reason": decision.reason,
+        "matched_rule_id": decision.matched_rule_id,
+    }
+
+
+@app.get("/admin/security/ip-events")
+def admin_security_ip_events_get(request: Request, limit: int = 100):
+    if not _admin_user(request):
+        return JSONResponse(status_code=403, content=_ADMIN_DENIED)
+    events = list_ip_access_events(limit=limit) if os.environ.get("DATABASE_URL") else []
+    return {"events": events}
+
+
+@app.get("/admin/security/sessions")
+def admin_security_sessions_get(request: Request):
+    if not _admin_user(request):
+        return JSONResponse(status_code=403, content=_ADMIN_DENIED)
+    tok = bearer_token(request)
+    client_ip, _ = _request_client_ip(request)
+    touch_session_activity(tok, client_ip=client_ip, user_agent=request.headers.get("user-agent", ""))
+    sessions = list_active_sessions(current_token=tok) if os.environ.get("DATABASE_URL") else []
+    return {
+        "sessions": sessions,
+        "stats": {
+            "active_sessions": len(sessions),
+            "unique_users": len({s["username"] for s in sessions}),
+            "ip_changed_alerts": sum(1 for s in sessions if s.get("ip_changed")),
+        },
+    }
+
+
+@app.delete("/admin/security/sessions/{session_id}")
+def admin_security_sessions_delete(session_id: int, request: Request):
+    if not _admin_user(request):
+        return JSONResponse(status_code=403, content=_ADMIN_DENIED)
+    if not revoke_session_by_id(session_id):
+        return JSONResponse(status_code=404, content={"error": {"message": "Session not found", "type": "not_found"}})
+    return {"ok": True}
+
+
+@app.post("/admin/security/sessions/revoke-others")
+def admin_security_sessions_revoke_others(payload: RevokeOtherSessionsPayload, request: Request):
+    if not _admin_user(request):
+        return JSONResponse(status_code=403, content=_ADMIN_DENIED)
+    revoked = revoke_other_sessions(current_token=bearer_token(request), user_id=payload.user_id)
+    return {"revoked": revoked}
 
 
 @app.post("/auth/change-password")
@@ -3638,22 +4062,14 @@ FORGEROUTER_GITHUB_REPO = "https://github.com/darckware/forgerouter"
 
 
 def _latest_bundled_migration() -> str | None:
-    # db/*.sql ships inside the image (Dockerfile), numbered and applied
-    # manually — there is no schema-version tracking table, so this only says
-    # what migration this *image* expects, never what has actually been run
-    # against the database.
-    try:
-        migrations = sorted(Path("db").glob("[0-9][0-9][0-9]_*.sql"))
-        return migrations[-1].name if migrations else None
-    except Exception:
-        return None
+    return _versioning_latest_migration()
 
 
 @app.get("/admin/system/version")
 def admin_system_version():
     # Read-only: what code/image/database this deployment is actually running,
-    # for the dashboard's "Sobre" screen — the exact drift this project's own
-    # CLAUDE.md warns about (a stale image running silently for over a week).
+    # for the dashboard's "Versão" and "Sobre" screens — the exact drift this
+    # project's own CLAUDE.md warns about (a stale image running silently).
     from app.storage import get_postgres_version
 
     git_sha = os.environ.get("FORGEROUTER_GIT_SHA", "unknown")
@@ -3661,15 +4077,14 @@ def admin_system_version():
         postgres_version = get_postgres_version()
     except Exception:
         postgres_version = None
-    return {
-        "app_version": _read_version(),
-        "git_sha": git_sha,
-        "git_commit_url": f"{FORGEROUTER_GITHUB_REPO}/commit/{git_sha}" if git_sha != "unknown" else None,
-        "build_date": os.environ.get("FORGEROUTER_BUILD_DATE", "unknown"),
-        "postgres_version": postgres_version,
-        "latest_migration_bundled": _latest_bundled_migration(),
-        "github_repo_url": FORGEROUTER_GITHUB_REPO,
-    }
+    return build_version_payload(
+        app_version=_read_version(),
+        git_sha=git_sha,
+        build_date=os.environ.get("FORGEROUTER_BUILD_DATE", "unknown"),
+        postgres_version=postgres_version,
+        latest_migration=_latest_bundled_migration(),
+        github_repo_url=FORGEROUTER_GITHUB_REPO,
+    )
 
 
 @app.post("/admin/providers/{name}/validate")

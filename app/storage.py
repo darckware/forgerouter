@@ -1666,15 +1666,33 @@ def first_user() -> dict[str, Any] | None:
     return {"user_id": row[0], "username": row[1], "must_change_password": row[2]}
 
 
-def create_session(user_id: int, days: int = 7) -> str:
+def create_session(
+    user_id: int,
+    days: int = 7,
+    ip_address: str | None = None,
+    user_agent: str | None = None,
+) -> str:
     token = secrets.token_urlsafe(32)
+    ua_clean = (user_agent or "").strip()[:300] or None
+    ip_clean = (ip_address or "").strip()[:64] or None
     with db_connect() as conn:
         with conn.cursor() as cur:
             cur.execute("DELETE FROM ai_router.sessions WHERE expires_at < now()")
-            cur.execute(
-                "INSERT INTO ai_router.sessions (token, user_id, expires_at) VALUES (%s, %s, now() + make_interval(days => %s))",
-                (token, user_id, days),
-            )
+            try:
+                cur.execute(
+                    """
+                    INSERT INTO ai_router.sessions
+                        (token, user_id, expires_at, ip_address, last_ip, user_agent, last_seen_at)
+                    VALUES (%s, %s, now() + make_interval(days => %s), %s, %s, %s, now())
+                    """,
+                    (token, user_id, days, ip_clean, ip_clean, ua_clean),
+                )
+            except Exception:
+                conn.rollback()
+                cur.execute(
+                    "INSERT INTO ai_router.sessions (token, user_id, expires_at) VALUES (%s, %s, now() + make_interval(days => %s))",
+                    (token, user_id, days),
+                )
         conn.commit()
     return token
 
@@ -1991,3 +2009,446 @@ def list_subscription_catalog() -> list[dict[str, Any]]:
         }
         for row in rows
     ]
+
+
+# ---------------------------------------------------------------------------
+# Access Security: IP/CIDR allowlist & blocklist + active session monitoring
+# ---------------------------------------------------------------------------
+
+_SESSION_TOUCH_THROTTLE_SECONDS = 60.0
+_session_touch_lock = __import__("threading").Lock()
+# Maps token_hash -> (last_touch_monotonic, last_seen_ip)
+_session_touch_state: dict[str, tuple[float, str]] = {}
+_audit_prune_lock = __import__("threading").Lock()
+_audit_insert_counter = 0
+
+
+def ensure_ip_access_tables() -> None:
+    """Idempotently ensure IP access control tables and session audit columns exist."""
+    with db_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ai_router.ip_access_policies (
+                    scope TEXT PRIMARY KEY CHECK (scope IN ('llm', 'mcp', 'admin')),
+                    mode TEXT NOT NULL CHECK (mode IN ('allowlist_only', 'blocklist_only')),
+                    allow_internal_networks BOOLEAN NOT NULL DEFAULT TRUE,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                )
+                """
+            )
+            cur.execute(
+                """
+                INSERT INTO ai_router.ip_access_policies (scope, mode, allow_internal_networks)
+                VALUES
+                    ('llm', 'allowlist_only', TRUE),
+                    ('mcp', 'allowlist_only', TRUE),
+                    ('admin', 'blocklist_only', TRUE)
+                ON CONFLICT (scope) DO NOTHING
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ai_router.ip_access_rules (
+                    rule_id BIGSERIAL PRIMARY KEY,
+                    cidr TEXT NOT NULL,
+                    action TEXT NOT NULL CHECK (action IN ('allow', 'deny')),
+                    scope TEXT NOT NULL CHECK (scope IN ('llm', 'mcp', 'admin', 'all')),
+                    description TEXT NOT NULL DEFAULT '',
+                    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                    created_by TEXT,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    UNIQUE (cidr, action, scope)
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ai_router.ip_access_events (
+                    event_id BIGSERIAL PRIMARY KEY,
+                    client_ip TEXT NOT NULL,
+                    peer_ip TEXT NOT NULL,
+                    method TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    scope TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    user_agent TEXT,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_ip_access_events_created_at
+                    ON ai_router.ip_access_events (created_at DESC)
+                """
+            )
+            cur.execute("ALTER TABLE ai_router.sessions ADD COLUMN IF NOT EXISTS session_id BIGSERIAL")
+            cur.execute("ALTER TABLE ai_router.sessions ADD COLUMN IF NOT EXISTS ip_address TEXT")
+            cur.execute("ALTER TABLE ai_router.sessions ADD COLUMN IF NOT EXISTS last_ip TEXT")
+            cur.execute("ALTER TABLE ai_router.sessions ADD COLUMN IF NOT EXISTS user_agent TEXT")
+            cur.execute("ALTER TABLE ai_router.sessions ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()")
+            cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_session_id ON ai_router.sessions (session_id)")
+        conn.commit()
+
+
+def list_ip_access_policies() -> dict[str, dict[str, Any]]:
+    from app.ip_access import DEFAULT_POLICIES
+
+    result = {k: dict(v) for k, v in DEFAULT_POLICIES.items()}
+    with db_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT scope, mode, allow_internal_networks, updated_at FROM ai_router.ip_access_policies"
+            )
+            for row in cur.fetchall():
+                result[row[0]] = {
+                    "scope": row[0],
+                    "mode": row[1],
+                    "allow_internal_networks": bool(row[2]),
+                    "updated_at": row[3].isoformat() if row[3] else None,
+                }
+    return result
+
+
+def upsert_ip_access_policy(scope: str, mode: str, allow_internal_networks: bool) -> dict[str, Any]:
+    with db_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO ai_router.ip_access_policies (scope, mode, allow_internal_networks, updated_at)
+                VALUES (%s, %s, %s, now())
+                ON CONFLICT (scope) DO UPDATE
+                    SET mode = EXCLUDED.mode,
+                        allow_internal_networks = EXCLUDED.allow_internal_networks,
+                        updated_at = now()
+                RETURNING scope, mode, allow_internal_networks, updated_at
+                """,
+                (scope, mode, bool(allow_internal_networks)),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return {
+        "scope": row[0],
+        "mode": row[1],
+        "allow_internal_networks": bool(row[2]),
+        "updated_at": row[3].isoformat() if row[3] else None,
+    }
+
+
+def list_ip_access_rules() -> list[dict[str, Any]]:
+    with db_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT rule_id, cidr, action, scope, description, enabled, created_by, created_at
+                FROM ai_router.ip_access_rules
+                ORDER BY action DESC, scope, rule_id DESC
+                """
+            )
+            rows = cur.fetchall()
+    return [
+        {
+            "rule_id": int(row[0]),
+            "cidr": row[1],
+            "action": row[2],
+            "scope": row[3],
+            "description": row[4] or "",
+            "enabled": bool(row[5]),
+            "created_by": row[6],
+            "created_at": row[7].isoformat() if row[7] else None,
+        }
+        for row in rows
+    ]
+
+
+def create_ip_access_rule(
+    *,
+    cidr: str,
+    action: str,
+    scope: str,
+    description: str = "",
+    created_by: str | None = None,
+) -> dict[str, Any]:
+    with db_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO ai_router.ip_access_rules (cidr, action, scope, description, enabled, created_by)
+                VALUES (%s, %s, %s, %s, TRUE, %s)
+                RETURNING rule_id, cidr, action, scope, description, enabled, created_by, created_at
+                """,
+                (cidr, action, scope, (description or "").strip()[:240], created_by),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return {
+        "rule_id": int(row[0]),
+        "cidr": row[1],
+        "action": row[2],
+        "scope": row[3],
+        "description": row[4] or "",
+        "enabled": bool(row[5]),
+        "created_by": row[6],
+        "created_at": row[7].isoformat() if row[7] else None,
+    }
+
+
+def update_ip_access_rule(
+    rule_id: int,
+    *,
+    enabled: bool | None = None,
+    description: str | None = None,
+) -> dict[str, Any] | None:
+    sets: list[str] = []
+    params: list[Any] = []
+    if enabled is not None:
+        sets.append("enabled = %s")
+        params.append(bool(enabled))
+    if description is not None:
+        sets.append("description = %s")
+        params.append(description.strip()[:240])
+    if not sets:
+        return None
+    params.append(rule_id)
+    with db_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"""
+                UPDATE ai_router.ip_access_rules
+                SET {', '.join(sets)}
+                WHERE rule_id = %s
+                RETURNING rule_id, cidr, action, scope, description, enabled, created_by, created_at
+                """,
+                tuple(params),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    if not row:
+        return None
+    return {
+        "rule_id": int(row[0]),
+        "cidr": row[1],
+        "action": row[2],
+        "scope": row[3],
+        "description": row[4] or "",
+        "enabled": bool(row[5]),
+        "created_by": row[6],
+        "created_at": row[7].isoformat() if row[7] else None,
+    }
+
+
+def delete_ip_access_rule(rule_id: int) -> bool:
+    with db_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM ai_router.ip_access_rules WHERE rule_id = %s", (rule_id,))
+            deleted = cur.rowcount > 0
+        conn.commit()
+    return deleted
+
+
+def record_ip_access_event(
+    *,
+    client_ip: str,
+    peer_ip: str,
+    method: str,
+    path: str,
+    scope: str,
+    reason: str,
+    user_agent: str | None = None,
+) -> None:
+    with db_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO ai_router.ip_access_events
+                    (client_ip, peer_ip, method, path, scope, reason, user_agent)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    client_ip[:64],
+                    peer_ip[:64],
+                    method[:16],
+                    path[:256],
+                    scope[:32],
+                    reason[:128],
+                    (user_agent or "")[:300] or None,
+                ),
+            )
+            # Prune audit table periodically (every 50 inserts) rather than on every denial
+            global _audit_insert_counter
+            should_prune = False
+            with _audit_prune_lock:
+                _audit_insert_counter += 1
+                if _audit_insert_counter >= 50:
+                    _audit_insert_counter = 0
+                    should_prune = True
+            if should_prune:
+                cur.execute(
+                    """
+                    DELETE FROM ai_router.ip_access_events
+                    WHERE event_id IN (
+                        SELECT event_id FROM ai_router.ip_access_events
+                        ORDER BY created_at DESC, event_id DESC
+                        OFFSET 2000
+                    )
+                    """
+                )
+        conn.commit()
+
+
+def list_ip_access_events(limit: int = 100) -> list[dict[str, Any]]:
+    capped = max(1, min(int(limit), 500))
+    with db_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT event_id, client_ip, peer_ip, method, path, scope, reason, user_agent, created_at
+                FROM ai_router.ip_access_events
+                ORDER BY created_at DESC, event_id DESC
+                LIMIT %s
+                """,
+                (capped,),
+            )
+            rows = cur.fetchall()
+    return [
+        {
+            "event_id": int(row[0]),
+            "client_ip": row[1],
+            "peer_ip": row[2],
+            "method": row[3],
+            "path": row[4],
+            "scope": row[5],
+            "reason": row[6],
+            "user_agent": row[7] or "",
+            "created_at": row[8].isoformat() if row[8] else None,
+        }
+        for row in rows
+    ]
+
+
+def count_ip_blocked_24h() -> int:
+    with db_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT count(*) FROM ai_router.ip_access_events WHERE created_at >= now() - interval '24 hours'"
+            )
+            row = cur.fetchone()
+            return int(row[0]) if row else 0
+
+
+def touch_session_activity(token: str, client_ip: str | None = None, user_agent: str | None = None) -> None:
+    """Thread-safe throttled update of last_seen_at / last_ip on an active dashboard session.
+
+    Bypasses the 60s throttle immediately whenever client_ip changes so session hijacking
+    or IP switches are captured without delay.
+    """
+    if not token:
+        return
+    import time as _time
+
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+    ip_clean = (client_ip or "").strip()[:64]
+    now = _time.monotonic()
+    with _session_touch_lock:
+        prev = _session_touch_state.get(token_hash)
+        if prev is not None:
+            prev_ts, prev_ip = prev
+            ip_changed = bool(ip_clean and prev_ip and ip_clean != prev_ip)
+            if not ip_changed and (now - prev_ts) < _SESSION_TOUCH_THROTTLE_SECONDS:
+                return
+        if len(_session_touch_state) > 500:
+            _session_touch_state.clear()
+        _session_touch_state[token_hash] = (now, ip_clean or (prev[1] if prev else ""))
+    try:
+        with db_connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE ai_router.sessions
+                    SET last_seen_at = now(),
+                        last_ip = COALESCE(%s, last_ip),
+                        user_agent = COALESCE(NULLIF(user_agent, ''), %s)
+                    WHERE token = %s AND expires_at >= now()
+                    """,
+                    (ip_clean or None, (user_agent or "").strip()[:300] or None, token),
+                )
+            conn.commit()
+    except Exception:
+        pass
+
+
+def list_active_sessions(current_token: str | None = None) -> list[dict[str, Any]]:
+    """List active non-expired sessions WITHOUT ever returning the raw bearer token."""
+    with db_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM ai_router.sessions WHERE expires_at < now()")
+            cur.execute(
+                """
+                SELECT
+                    s.session_id,
+                    s.user_id,
+                    u.username,
+                    u.full_name,
+                    u.is_admin,
+                    p.name AS profile_name,
+                    s.ip_address,
+                    s.last_ip,
+                    s.user_agent,
+                    s.created_at,
+                    s.last_seen_at,
+                    s.expires_at,
+                    (s.token = %s) AS is_current
+                FROM ai_router.sessions s
+                JOIN ai_router.users u ON u.user_id = s.user_id
+                LEFT JOIN ai_router.profiles p ON p.profile_id = u.profile_id
+                WHERE s.expires_at >= now()
+                ORDER BY is_current DESC, s.last_seen_at DESC NULLS LAST, s.created_at DESC
+                """,
+                (current_token or "",),
+            )
+            rows = cur.fetchall()
+        conn.commit()
+    return [
+        {
+            "session_id": int(row[0]),
+            "user_id": int(row[1]),
+            "username": row[2],
+            "full_name": row[3] or "",
+            "is_admin": bool(row[4]),
+            "profile_name": row[5] or "",
+            "ip_address": row[6] or "",
+            "last_ip": row[7] or row[6] or "",
+            "ip_changed": bool(row[6] and row[7] and row[6] != row[7]),
+            "user_agent": row[8] or "",
+            "created_at": row[9].isoformat() if row[9] else None,
+            "last_seen_at": row[10].isoformat() if row[10] else None,
+            "expires_at": row[11].isoformat() if row[11] else None,
+            "is_current": bool(row[12]),
+        }
+        for row in rows
+    ]
+
+
+def revoke_session_by_id(session_id: int) -> bool:
+    with db_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM ai_router.sessions WHERE session_id = %s", (session_id,))
+            deleted = cur.rowcount > 0
+        conn.commit()
+    return deleted
+
+
+def revoke_other_sessions(current_token: str, user_id: int | None = None) -> int:
+    with db_connect() as conn:
+        with conn.cursor() as cur:
+            if user_id is not None:
+                cur.execute(
+                    "DELETE FROM ai_router.sessions WHERE user_id = %s AND token <> %s",
+                    (user_id, current_token),
+                )
+            else:
+                cur.execute("DELETE FROM ai_router.sessions WHERE token <> %s", (current_token,))
+            count = cur.rowcount
+        conn.commit()
+    return int(count)

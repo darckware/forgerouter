@@ -738,3 +738,64 @@ select:-webkit-autofill{
   .authGridLayer,.authWatermark,.authRouteFlow,.authHubGlow,.authHubPulse,.authHubArrow,.authNodePulse,.authOrb,.authRiser,.updateToast{animation:none}
   .authPacket{display:none}
 }
+
+/* Access Security module (IP Control, Session Monitoring, Audit Log) */
+.securityNotice{display:flex;align-items:center;gap:10px;border:1px solid #065f46;background:#052e16;color:#a7f3d0;border-radius:14px;padding:12px 16px;margin:14px 0;font-size:14px}
+html.light .securityNotice{border-color:#10b981;background:#ecfdf5;color:#065f46}
+.securityKpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:18px 0 22px}
+.securityTabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}
+.securityTab{display:inline-flex;align-items:center;gap:7px;padding:10px 16px;border-radius:12px;border:1px solid var(--border);background:var(--surface);color:var(--muted);font-weight:600;font-size:13.5px;cursor:pointer;transition:all .15s ease}
+.securityTab:hover{background:var(--raised);color:var(--text)}
+.securityTab.active{background:var(--hover);color:var(--text);border-color:#8b5cf6}
+.securityScopeGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding:18px 22px}
+.securityScopeCard{border:1px solid var(--border);border-radius:16px;background:var(--raised);padding:16px;display:flex;flex-direction:column;justify-content:space-between;gap:12px}
+.securityScopeTop{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.securityScopeHint{margin:0;line-height:1.45}
+.securityScopeControls{display:flex;flex-direction:column;gap:10px}
+.securityLabel{display:flex;flex-direction:column;gap:6px;font-size:12.5px;font-weight:600;color:var(--muted)}
+.securityLabel input,.securitySimForm input{background:var(--surface2);border:1px solid var(--input-border);color:var(--text);border-radius:10px;padding:10px 12px;font-size:13.5px;outline:0;width:100%}
+.securityLabel input:focus,.securitySimForm input:focus{border-color:#8b5cf6}
+.securityForm{display:grid;grid-template-columns:1.2fr .8fr .9fr 1.4fr auto;gap:12px;padding:18px 22px;align-items:end}
+.securityFormBtn{display:flex;align-items:flex-end}
+.securitySimForm{display:grid;grid-template-columns:1fr 220px auto;gap:12px;padding:18px 22px;align-items:center}
+.row.securityRuleRow{grid-template-columns:1.2fr .75fr .65fr 1.6fr .7fr .5fr}
+.row.securitySessionRow{grid-template-columns:1.2fr 1.1fr 1.1fr .9fr .9fr .45fr}
+.row.securityAuditRow{grid-template-columns:.95fr .95fr .55fr 1.4fr 1.1fr .65fr}
+.securityWarnInline{display:inline-flex;align-items:center;gap:4px;color:#fbbf24;margin-top:3px}
+@media(max-width:1080px){.securityKpis{grid-template-columns:repeat(2,1fr)}.securityScopeGrid{grid-template-columns:1fr}.securityForm{grid-template-columns:1fr 1fr}.securitySimForm{grid-template-columns:1fr}}
+@media(max-width:900px){.securityKpis{grid-template-columns:1fr}.securityForm{grid-template-columns:1fr}.row.securityRuleRow,.row.securitySessionRow,.row.securityAuditRow{grid-template-columns:1fr;gap:6px}.row.head.securityRuleRow,.row.head.securitySessionRow,.row.head.securityAuditRow{display:none}}
+
+/* Version Control module & sidebar badge */
+.sidebarVersionBadge{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;margin-top:8px;padding:6px 10px;border-radius:10px;border:1px solid var(--border);background:var(--raised);color:var(--muted);font-size:11.5px;cursor:pointer;transition:all .15s ease}
+.sidebarVersionBadge:hover,.sidebarVersionBadge.active{color:var(--text);border-color:#8b5cf6;background:var(--hover)}
+.sidebarVersionBadge.readonly{cursor:default}
+.sidebarVersionBadge.readonly:hover{color:var(--muted);border-color:var(--border);background:var(--raised)}
+.sidebarVersionBadge.compact{padding:5px 4px;font-size:10.5px}
+.sidebarVersionDot{width:7px;height:7px;border-radius:999px;background:#10b981;flex-shrink:0}
+.versionCommitLink{display:inline-flex;align-items:center;gap:5px;color:inherit;text-decoration:none}
+.versionCommitLink:hover{color:#8b5cf6}
+.versionEllipsis{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row.versionCompRow{grid-template-columns:1.3fr .85fr 1.6fr .7fr}
+.versionTimeline{display:flex;flex-direction:column;gap:14px;padding:18px 22px}
+.versionReleaseCard{border:1px solid var(--border);border-radius:16px;background:var(--raised);padding:16px 18px;display:flex;flex-direction:column;gap:12px}
+.versionReleaseCard.current{border-color:rgba(139,92,246,.55);box-shadow:0 0 0 1px rgba(139,92,246,.15)}
+.versionReleaseHead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.versionReleaseTitle{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.versionPill{font-weight:700;font-size:14px;padding:4px 10px;border-radius:999px;border:1px solid var(--border);background:var(--surface)}
+.versionReleaseSections{display:flex;flex-direction:column;gap:10px}
+.versionSectionBlock{display:flex;flex-direction:column;gap:6px}
+.versionSectionBadge{display:inline-flex;align-self:flex-start;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding:3px 9px;border-radius:999px}
+.versionTagSecurity{background:rgba(239,68,68,.15);color:#fca5a5;border:1px solid rgba(239,68,68,.35)}
+.versionTagAdded{background:rgba(16,185,129,.15);color:#6ee7b7;border:1px solid rgba(16,185,129,.35)}
+.versionTagChanged{background:rgba(139,92,246,.15);color:#c4b5fd;border:1px solid rgba(139,92,246,.35)}
+.versionTagFixed{background:rgba(245,158,11,.15);color:#fcd34d;border:1px solid rgba(245,158,11,.35)}
+html.light .versionTagSecurity{color:#b91c1c}
+html.light .versionTagAdded{color:#047857}
+html.light .versionTagChanged{color:#6d28d9}
+html.light .versionTagFixed{color:#b45309}
+.versionBulletList{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:13.5px;color:var(--text);line-height:1.5}
+.versionCmdGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:18px 22px}
+.versionCmdBox{border:1px solid var(--border);border-radius:14px;background:var(--raised);padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.versionCmdBox code{font-size:12px;color:var(--text);word-break:break-word;white-space:pre-wrap}
+@media(max-width:1080px){.versionCmdGrid{grid-template-columns:1fr}}
+@media(max-width:900px){.row.versionCompRow{grid-template-columns:1fr;gap:6px}.row.head.versionCompRow{display:none}.versionTimeline,.versionCmdGrid{padding:14px}}

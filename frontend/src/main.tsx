@@ -3,7 +3,9 @@ import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import ReCAPTCHA from 'react-google-recaptcha';
 import * as Select from '@radix-ui/react-select';
-import { Activity, AlertTriangle, ArrowLeft, AudioLines, Ban, Bot, Boxes, Brain, Check, CheckCircle2, CheckCheck, ChevronDown, ChevronUp, Code, Copy, CopyPlus, DollarSign, ExternalLink, Eye, EyeOff, HeartPulse, ImagePlus, Info, KeyRound, Layers, LayoutDashboard, Link2, Loader2, LogOut, Menu, MessageSquare, Monitor, Moon, Network, PanelLeftClose, PanelLeftOpen, Pause, Pencil, Plus, Power, PowerOff, RefreshCw, Route, Save, Scissors, Send, ShieldCheck, Shuffle, SignalHigh, SignalLow, SignalMedium, SlidersHorizontal, Sun, Terminal, Trash2, Type, User, UsersRound, Wrench, X } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowLeft, AudioLines, Ban, Bot, Boxes, Brain, Check, CheckCircle2, CheckCheck, ChevronDown, ChevronUp, Code, Copy, CopyPlus, DollarSign, ExternalLink, Eye, EyeOff, HeartPulse, ImagePlus, Info, KeyRound, Layers, LayoutDashboard, Link2, Loader2, LogOut, Menu, MessageSquare, Monitor, Moon, Network, PanelLeftClose, PanelLeftOpen, Pause, Pencil, Plus, Power, PowerOff, RefreshCw, Route, Save, Scissors, Send, ShieldAlert, ShieldCheck, Shuffle, SignalHigh, SignalLow, SignalMedium, SlidersHorizontal, Sun, Tag, Terminal, Trash2, Type, User, UsersRound, Wrench, X } from 'lucide-react';
+import { SecurityAdminPage } from './SecurityAdminPage';
+import { VersionAdminPage } from './VersionAdminPage';
 import './style.css';
 import { selectedSubscriptionPlan, selectedSubscriptionPlanName, subscriptionPlanAuthUrl } from './subscriptionPlans';
 import { modelIdsForCostClass, allModelIdsForCostClass, nextAgentModelsForToggle, type CostClass } from './agentModelGroups';
@@ -44,7 +46,7 @@ type DemandData = { demands: string[]; info: Record<string, string>; routes: Rec
 type WatchdogStatus = { healthy_enabled: number | null; total_enabled: number | null; min_healthy: number | null; cooldown_seconds: number | null; degraded: boolean; last_check_at: string | null; last_scan_at: string | null };
 
 type StatusFilter = 'all' | 'healthy' | 'unhealthy';
-type Page = 'agents' | 'overview' | 'messages' | 'routing' | 'tasks' | 'playground' | 'pricing' | 'users' | 'profiles';
+type Page = 'agents' | 'overview' | 'messages' | 'routing' | 'tasks' | 'playground' | 'pricing' | 'users' | 'profiles' | 'security' | 'version';
 type PriceModel = { public_id: string; provider_model: string; priced: boolean; input_cost_per_token: number | null; output_cost_per_token: number | null; source: string | null };
 
 // Canonical capability catalog from the PRD.
@@ -173,6 +175,8 @@ const PAGES: { id: Page; label: string; section: string; icon: React.ReactNode }
   { id: 'pricing', label: 'LLM Pricing', section: 'Manage', icon: <DollarSign size={15} /> },
   { id: 'users', label: 'Users', section: 'Administration', icon: <UsersRound size={15} /> },
   { id: 'profiles', label: 'Access Profiles', section: 'Administration', icon: <ShieldCheck size={15} /> },
+  { id: 'security', label: 'Segurança', section: 'Administration', icon: <ShieldAlert size={15} /> },
+  { id: 'version', label: 'Versão', section: 'Administration', icon: <Tag size={15} /> },
 ];
 
 /** Modules a profile can grant to non-admin users. Users/Profiles management
@@ -847,7 +851,7 @@ const THEME_OPTIONS: Array<{ id: ThemePref; label: string; icon: React.ReactNode
 
 /** Avatar menu in the sidebar footer — same process as ForgeHub's
  * UserSettingsMenu: account editing, password change, theme choice. */
-function UserSettingsMenu({ authUser, fetchJson, onUserUpdated, themePref, onThemeChange, collapsed, autoRefresh, onToggleAutoRefresh, onLogout }: {
+function UserSettingsMenu({ authUser, fetchJson, onUserUpdated, themePref, onThemeChange, collapsed, autoRefresh, onToggleAutoRefresh, onLogout, onOpenVersion }: {
   authUser: AuthUser;
   fetchJson: FetchJson;
   onUserUpdated: (user: AuthUser) => void;
@@ -857,6 +861,7 @@ function UserSettingsMenu({ authUser, fetchJson, onUserUpdated, themePref, onThe
   autoRefresh: boolean;
   onToggleAutoRefresh: () => void;
   onLogout: () => void;
+  onOpenVersion?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [modal, setModal] = useState<'account' | 'password' | 'about' | null>(null);
@@ -1034,8 +1039,10 @@ function UserSettingsMenu({ authUser, fetchJson, onUserUpdated, themePref, onThe
             {!systemVersion && !versionError && <p className="muted">Loading…</p>}
             {systemVersion && (
               <dl className="versionInfo">
-                <dt>Versão</dt>
-                <dd>{systemVersion.app_version}</dd>
+                <dt>Versão Backend</dt>
+                <dd className="mono">v{systemVersion.app_version}</dd>
+                <dt>Versão Painel</dt>
+                <dd className="mono">v{__APP_VERSION__}</dd>
                 <dt>Commit</dt>
                 <dd>
                   {systemVersion.git_commit_url ? (
@@ -1053,6 +1060,11 @@ function UserSettingsMenu({ authUser, fetchJson, onUserUpdated, themePref, onThe
               </dl>
             )}
             <div className="modalActions">
+              {authUser.is_admin && onOpenVersion && (
+                <button className="button" onClick={() => { setModal(null); onOpenVersion(); }}>
+                  <Tag size={14} /> Controle de Versões
+                </button>
+              )}
               <button className="button secondary" onClick={() => setModal(null)}>Close</button>
             </div>
           </div>
@@ -3057,7 +3069,27 @@ function App() {
             autoRefresh={autoRefresh}
             onToggleAutoRefresh={toggleAutoRefresh}
             onLogout={() => void logout()}
+            onOpenVersion={authUser.is_admin ? () => navigateTo('version') : undefined}
           />
+          {authUser.is_admin ? (
+            <button
+              type="button"
+              className={`sidebarVersionBadge${sidebarCompact ? ' compact' : ''}${page === 'version' ? ' active' : ''}`}
+              title={`ForgeRouter v${__APP_VERSION__} — abrir Controle de Versões`}
+              onClick={() => navigateTo('version')}
+            >
+              <span className="sidebarVersionDot" aria-hidden="true" />
+              <span className="mono">{sidebarCompact ? `v${__APP_VERSION__}` : `ForgeRouter v${__APP_VERSION__}`}</span>
+            </button>
+          ) : (
+            <div
+              className={`sidebarVersionBadge readonly${sidebarCompact ? ' compact' : ''}`}
+              title={`ForgeRouter v${__APP_VERSION__}`}
+            >
+              <span className="sidebarVersionDot" aria-hidden="true" />
+              <span className="mono">{sidebarCompact ? `v${__APP_VERSION__}` : `ForgeRouter v${__APP_VERSION__}`}</span>
+            </div>
+          )}
         </div>
       </aside>
 
@@ -4324,6 +4356,8 @@ function App() {
         )}
         {page === 'users' && authUser.is_admin && <UsersAdminPage fetchJson={fetchJson} currentUsername={authUser.username} onConfirm={showConfirm} />}
         {page === 'profiles' && authUser.is_admin && <ProfilesAdminPage fetchJson={fetchJson} onConfirm={showConfirm} />}
+        {page === 'security' && authUser.is_admin && <SecurityAdminPage fetchJson={fetchJson} onConfirm={showConfirm} />}
+        {page === 'version' && authUser.is_admin && <VersionAdminPage fetchJson={fetchJson} />}
       </main>
       {promptModal && (
         <div className="modalOverlay" onClick={() => { promptModal.resolve(null); setPromptModal(null); }}>

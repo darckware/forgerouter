@@ -3,6 +3,11 @@
 Todas as alterações notáveis do **ForgeRouter** são documentadas neste arquivo.
 O projeto segue **Versionamento Semântico ([SemVer](https://semver.org/lang/pt-BR/))** no formato `MAJOR.MINOR.PATCH`, tendo o arquivo `VERSION` na raiz do repositório como fonte única de verdade.
 
+## [0.2.1] - 2026-12-25
+
+### Segurança
+- Atualização de dependências para zerar todos os 8 alertas do GitHub Dependabot: vite >=8.1.7 (6 CVEs), source-map-js >=1.2.2 (1 High) e pytest==9.0.3 (1 Medium).
+
 ## [0.2.0] - 2026-12-25
 
 ### Segurança

@@ -11,6 +11,12 @@ services:
       POSTGRES_HOST: forgerouter_postgres
       POSTGRES_PORT: "5432"
       POSTGRES_DB: forgerouter
+      FORGEAUTH_SSO_ENABLED: ${FORGEAUTH_SSO_ENABLED:-true}
+      FORGEAUTH_ISSUER: ${FORGEAUTH_ISSUER:-https://forgeauth.darckware.net}
+      FORGEAUTH_CLIENT_ID: ${FORGEAUTH_CLIENT_ID:-FORGEROUTER}
+      FORGEAUTH_REDIRECT_URI: ${FORGEAUTH_REDIRECT_URI:-https://forgerouter.darckware.net/auth/forgeauth/callback}
+      VITE_RECAPTCHA_SITE_KEY: ${VITE_RECAPTCHA_SITE_KEY:-}
+      RECAPTCHA_SITE_KEY: ${RECAPTCHA_SITE_KEY:-}
     ports:
       - "127.0.0.1:2100:2100"
     volumes:

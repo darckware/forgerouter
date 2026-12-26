@@ -49,15 +49,12 @@
   tarefas auxiliares (flag `aux_tasks`, garantida por índice único no banco).
   Atribuir o papel a outro agente remove do anterior automaticamente.
 
-### 2.4 Dashboard (login)
-- Login próprio (`/auth/*`): usuário padrão `admin`/`admin` criado no primeiro
-  acesso com troca de senha obrigatória. Senhas com PBKDF2 em `ai_router.users`;
-  sessões de 7 dias em `ai_router.sessions`.
-- O login protege **apenas o dashboard**. Endpoints `/admin/*` de leitura são
-  públicos (sem segredos no payload); os de escrita exigem Bearer de sessão do
-  dashboard **ou** key de qualquer agente cadastrado. Sem agentes (ou sem banco),
-  o admin fica aberto para o primeiro setup. **Não existe master key em variável
-  de ambiente.**
+### 2.4 Dashboard (login e SSO via ForgeAuth)
+- **Login principal via ForgeAuth SSO (OIDC Authorization Code + PKCE S256 + RS256 JWKS):** quando `FORGEAUTH_SSO_ENABLED=true`, a tela de login destaca o botão **"Entrar com ForgeAuth"** (`/auth/forgeauth/start` → ForgeAuth `/oauth/authorize` → `/auth/forgeauth/callback` → `/auth/forgeauth/exchange`).
+- **Vínculo explícito sem criação automática:** o ForgeRouter resolve a conta exclusivamente por `ai_router.users.forgeauth_identity_id` (`db/056_forgeauth_sso.sql`), recusando identidades não vinculadas, contas inativas ou contas de agente (`lia-agente` permanece exclusivamente com suas credenciais locais).
+- **2FA e sessão:** o 2FA já é cumprido obrigatoriamente no ForgeAuth (sem duplicar segundo fator no fluxo SSO). A sessão do dashboard continua gerenciada de forma independente pelo ForgeRouter em `ai_router.sessions` (7 dias, monitoramento de IP e revogação em *Segurança → Sessões*).
+- **Acesso local de emergência (break-glass):** o formulário local (`/auth/login`, PBKDF2 + reCAPTCHA + rate-limit) permanece disponível em seção discreta recolhível para contingência caso o ForgeAuth esteja indisponível. O endpoint `POST /auth/sso` (iframe confiável do ForgeHub) segue preservado intacto.
+- O login protege **apenas o dashboard**. Endpoints `/admin/*` de leitura são públicos (sem segredos no payload); os de escrita exigem Bearer de sessão do dashboard **ou** key de qualquer agente cadastrado. Sem agentes (ou sem banco), o admin fica aberto para o primeiro setup. **Não existe master key em variável de ambiente.**
 
 ## 3. Associação agente × provider × modelo
 

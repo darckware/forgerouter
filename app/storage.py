@@ -1652,6 +1652,48 @@ def authenticate_user(username: str, password: str) -> dict[str, Any] | None:
     }
 
 
+def ensure_forgeauth_sso_schema() -> None:
+    """Idempotently ensure ai_router.users.forgeauth_identity_id exists (matches db/056_forgeauth_sso.sql)."""
+    with db_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("ALTER TABLE ai_router.users ADD COLUMN IF NOT EXISTS forgeauth_identity_id UUID")
+            cur.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_users_forgeauth_identity_id
+                    ON ai_router.users (forgeauth_identity_id)
+                    WHERE forgeauth_identity_id IS NOT NULL
+                """
+            )
+        conn.commit()
+
+
+def find_user_by_forgeauth_identity_id(identity_id: str) -> dict[str, Any] | None:
+    """Resolve an active local user strictly by its explicit ForgeAuth identity UUID."""
+    with db_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT user_id, username, must_change_password, is_admin, full_name, profile_id, avatar_data_url, email
+                FROM ai_router.users
+                WHERE forgeauth_identity_id = %s::uuid AND is_active
+                """,
+                (str(identity_id),),
+            )
+            row = cur.fetchone()
+    if not row:
+        return None
+    return {
+        "user_id": row[0],
+        "username": row[1],
+        "must_change_password": row[2],
+        "is_admin": row[3],
+        "full_name": row[4],
+        "profile_id": row[5],
+        "avatar_data_url": row[6],
+        "email": row[7],
+    }
+
+
 def first_user() -> dict[str, Any] | None:
     """The dashboard's primary (oldest) user — the account trusted SSO logs
     into. Single-admin model: the seeded admin, possibly renamed since."""

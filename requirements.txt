@@ -2,6 +2,8 @@ fastapi==0.115.6
 uvicorn[standard]==0.34.0
 pytest==9.0.3
 httpx==0.28.1
+PyJWT==2.15.1
+cryptography==51.0.1
 pydantic==2.13.5
 PyYAML==6.0.3
 psycopg[binary]==3.2.3

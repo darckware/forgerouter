@@ -518,6 +518,95 @@ function AuthLayout({ children }: { children: React.ReactNode }) {
 // so login keeps working exactly as before in the meantime.
 const RECAPTCHA_SITE_KEY = import.meta.env.VITE_RECAPTCHA_SITE_KEY as string | undefined;
 
+function ForgeAuthCallbackScreen({ onLogin, onCancel }: { onLogin: (token: string, user: AuthUser, password: string) => void; onCancel: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const ranRef = useRef(false);
+
+  useEffect(() => {
+    if (ranRef.current) return;
+    ranRef.current = true;
+
+    const params = new URLSearchParams(window.location.search);
+    const oauthError = params.get('error');
+    const code = params.get('code');
+    const state = params.get('state');
+    // Limpa ?code=&state= da barra de endereço e do histórico imediatamente.
+    window.history.replaceState(null, '', '/auth/forgeauth/callback');
+    // Nunca exibe `error_description` cru da URL (previne content spoofing).
+    if (oauthError) {
+      setError('Não foi possível concluir o login via ForgeAuth. Tente novamente ou use o acesso local de emergência.');
+      return;
+    }
+    if (!code || !state) {
+      setError('Parâmetros de autenticação ausentes. Tente entrar novamente.');
+      return;
+    }
+
+    fetch('/auth/forgeauth/exchange', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, state }),
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.token) {
+          throw new Error(data?.error?.message ?? 'Não foi possível concluir o login via ForgeAuth.');
+        }
+        window.history.replaceState(null, '', '/');
+        onLogin(
+          data.token,
+          {
+            username: data.username,
+            must_change_password: data.must_change_password,
+            is_admin: data.is_admin,
+            full_name: data.full_name,
+            email: data.email,
+            avatar_data_url: data.avatar_data_url,
+            permissions: data.permissions,
+          },
+          '',
+        );
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : 'Não foi possível concluir o login via ForgeAuth.');
+      });
+  }, [onLogin]);
+
+  return (
+    <AuthLayout>
+      <div className="authCard glass">
+        <div className="authCardBrand"><BrandLockup size="lg" stacked /></div>
+        {error ? (
+          <>
+            <div className="authCallbackState">
+              <ShieldAlert size={28} />
+              <div className="alert">{error}</div>
+            </div>
+            <button
+              type="button"
+              className="button ghost"
+              onClick={() => {
+                window.history.replaceState(null, '', '/');
+                onCancel();
+              }}
+            >
+              <ArrowLeft size={14} /> Voltar ao login
+            </button>
+          </>
+        ) : (
+          <div className="authCallbackState" role="status">
+            <Loader2 size={24} className="spin" />
+            <p className="muted">Validando autenticação com o ForgeAuth…</p>
+          </div>
+        )}
+      </div>
+      <p className="authRestrict">Restricted area — administrator access only.</p>
+      <p className="authMobileVersion mono">v{__APP_VERSION__}</p>
+    </AuthLayout>
+  );
+}
+
 function LoginScreen({ onLogin }: { onLogin: (token: string, user: AuthUser, password: string) => void }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -526,10 +615,65 @@ function LoginScreen({ onLogin }: { onLogin: (token: string, user: AuthUser, pas
   const [error, setError] = useState<string | null>(null);
   const [recaptchaToken, setRecaptchaToken] = useState<string | null>(null);
   const recaptchaRef = useRef<ReCAPTCHA>(null);
+  const [ssoEnabled, setSsoEnabled] = useState(false);
+  const [ssoIssuer, setSsoIssuer] = useState<string | null>(null);
+  const [runtimeSiteKey, setRuntimeSiteKey] = useState<string | null>(null);
+  const [showLocalForm, setShowLocalForm] = useState(true);
+  const [ssoPending, setSsoPending] = useState(false);
+
+  const effectiveRecaptchaSiteKey = runtimeSiteKey || RECAPTCHA_SITE_KEY || '';
+
+  useEffect(() => {
+    let active = true;
+    fetch('/auth/forgeauth/config', { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { enabled?: boolean; issuer?: string | null; recaptcha_site_key?: string | null } | null) => {
+        if (!active || !data) return;
+        if (data.recaptcha_site_key) {
+          setRuntimeSiteKey(data.recaptcha_site_key);
+        }
+        if (data.enabled && data.issuer) {
+          setSsoEnabled(true);
+          setSsoIssuer(data.issuer);
+          setShowLocalForm(false);
+        }
+      })
+      .catch(() => {
+        // Falha silenciosa: mantém acesso local disponível.
+      });
+    return () => { active = false; };
+  }, []);
+
+  async function startForgeAuth() {
+    if (ssoPending || !ssoIssuer) return;
+    setSsoPending(true);
+    setError(null);
+    try {
+      const res = await fetch('/auth/forgeauth/start', {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.authorize_url) {
+        throw new Error(data?.error?.message ?? 'Não foi possível iniciar o login com o ForgeAuth.');
+      }
+      const target = new URL(data.authorize_url);
+      const expected = new URL(ssoIssuer);
+      const isLoopback = target.hostname === 'localhost' || target.hostname === '127.0.0.1' || target.hostname === '[::1]';
+      const allowedScheme = target.protocol === 'https:' || (target.protocol === 'http:' && isLoopback);
+      if (!allowedScheme || target.username || target.password || target.origin !== expected.origin || target.pathname !== '/oauth/authorize') {
+        throw new Error('URL de autorização do ForgeAuth inválida.');
+      }
+      window.location.assign(target.toString());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível iniciar o login com o ForgeAuth.');
+      setSsoPending(false);
+    }
+  }
 
   async function submit() {
     if (pending || !username.trim() || !password) return;
-    if (RECAPTCHA_SITE_KEY && !recaptchaToken) return;
+    if (effectiveRecaptchaSiteKey && !recaptchaToken) return;
     setPending(true);
     setError(null);
     try {
@@ -561,43 +705,68 @@ function LoginScreen({ onLogin }: { onLogin: (token: string, user: AuthUser, pas
         <h2>Welcome back</h2>
         <p className="muted authSub">Sign in to the routing dashboard</p>
         {error && <div className="alert">{error}</div>}
-        <label>Username
-          <span className="inputWrap">
-            <User size={14} />
-            <input autoFocus value={username} onChange={(e) => setUsername(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void submit(); }} placeholder="Enter your username" />
-          </span>
-        </label>
-        <label>Password
-          <span className="inputWrap">
-            <KeyRound size={14} />
-            <input type={showPassword ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void submit(); }} />
-            <button type="button" className="inputEye" tabIndex={-1} onClick={() => setShowPassword((s) => !s)}>
-              {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+        {ssoEnabled && (
+          <div className="authSsoSection">
+            <button
+              type="button"
+              className="button authSsoButton"
+              disabled={ssoPending}
+              onClick={() => void startForgeAuth()}
+            >
+              {ssoPending ? <Loader2 size={15} className="spin" /> : <ShieldCheck size={15} />}
+              {ssoPending ? 'Redirecionando ao ForgeAuth…' : 'Entrar com ForgeAuth'}
             </button>
-          </span>
-        </label>
-        {RECAPTCHA_SITE_KEY && (
-          <div className="authRecaptcha">
-            <div className="authRecaptchaClip">
-              <div className="authRecaptchaInner">
-                <ReCAPTCHA
-                  ref={recaptchaRef}
-                  sitekey={RECAPTCHA_SITE_KEY}
-                  theme="dark"
-                  onChange={(token) => setRecaptchaToken(token)}
-                  onExpired={() => setRecaptchaToken(null)}
-                />
-              </div>
-            </div>
+            <button
+              type="button"
+              className="authEmergencyToggle"
+              onClick={() => setShowLocalForm((v) => !v)}
+            >
+              {showLocalForm ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              {showLocalForm ? 'Ocultar acesso local' : 'Acesso local de emergência'}
+            </button>
           </div>
         )}
-        <button
-          className="button"
-          disabled={pending || !username.trim() || !password || (Boolean(RECAPTCHA_SITE_KEY) && !recaptchaToken)}
-          onClick={() => void submit()}
-        >
-          {pending ? 'Signing in…' : 'Sign in'}
-        </button>
+        {showLocalForm && (
+          <>
+            <label>Username
+              <span className="inputWrap">
+                <User size={14} />
+                <input autoFocus={!ssoEnabled} value={username} onChange={(e) => setUsername(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void submit(); }} placeholder="Enter your username" />
+              </span>
+            </label>
+            <label>Password
+              <span className="inputWrap">
+                <KeyRound size={14} />
+                <input type={showPassword ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void submit(); }} />
+                <button type="button" className="inputEye" tabIndex={-1} onClick={() => setShowPassword((s) => !s)}>
+                  {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+                </button>
+              </span>
+            </label>
+            {effectiveRecaptchaSiteKey && (
+              <div className="authRecaptcha">
+                <div className="authRecaptchaClip">
+                  <div className="authRecaptchaInner">
+                    <ReCAPTCHA
+                      ref={recaptchaRef}
+                      sitekey={effectiveRecaptchaSiteKey}
+                      theme="dark"
+                      onChange={(token) => setRecaptchaToken(token)}
+                      onExpired={() => setRecaptchaToken(null)}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+            <button
+              className="button"
+              disabled={pending || !username.trim() || !password || (Boolean(effectiveRecaptchaSiteKey) && !recaptchaToken)}
+              onClick={() => void submit()}
+            >
+              {pending ? 'Signing in…' : 'Sign in'}
+            </button>
+          </>
+        )}
       </div>
       <p className="authRestrict">Restricted area — administrator access only.</p>
       <p className="authMobileVersion mono">v{__APP_VERSION__}</p>
@@ -2962,8 +3131,23 @@ function App() {
     </section>
   );
 
+  const [isOidcCallback, setIsOidcCallback] = useState(
+    () => window.location.pathname === '/auth/forgeauth/callback',
+  );
+
   if (!authChecked) {
     return <div className="authShell"><Logo size={42} /></div>;
+  }
+  if (isOidcCallback && !authUser) {
+    return (
+      <ForgeAuthCallbackScreen
+        onLogin={(token, user, pwd) => {
+          setIsOidcCallback(false);
+          handleLogin(token, user, pwd);
+        }}
+        onCancel={() => setIsOidcCallback(false)}
+      />
+    );
   }
   if (!authUser) {
     return <LoginScreen onLogin={handleLogin} />;

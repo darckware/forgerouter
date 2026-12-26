@@ -3,6 +3,12 @@
 Todas as alterações notáveis do **ForgeRouter** são documentadas neste arquivo.
 O projeto segue **Versionamento Semântico ([SemVer](https://semver.org/lang/pt-BR/))** no formato `MAJOR.MINOR.PATCH`, tendo o arquivo `VERSION` na raiz do repositório como fonte única de verdade.
 
+## [0.3.0] - 2026-12-26
+
+### Adicionado
+- Integração SSO via ForgeAuth (OIDC Authorization Code + PKCE S256 + validação RS256 JWKS) com migração db/056_forgeauth_sso.sql, botão principal 'Entrar com ForgeAuth' e acesso local de emergência preservado (lia-agente fora do SSO humano).
+- Carregamento dinâmico da chave pública reCAPTCHA via GET /auth/forgeauth/config e verificação fail-fast no scripts/build.sh para impedir builds sem reCAPTCHA em worktrees. Regras atualizadas em docs/REGRAS_DA_APLICACAO.md.
+
 ## [0.2.1] - 2026-12-25
 
 ### Segurança

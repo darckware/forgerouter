@@ -134,6 +134,8 @@ from app.storage import (
     associate_all_healthy_models_to_all_agents,
     upsert_provider,
     ensure_ip_access_tables,
+    ensure_forgeauth_sso_schema,
+    find_user_by_forgeauth_identity_id,
     list_ip_access_policies,
     upsert_ip_access_policy,
     list_ip_access_rules,
@@ -149,6 +151,16 @@ from app.storage import (
     revoke_other_sessions,
 )
 from app.validation.scanner import build_scan_payload, scan_registry
+from app.forgeauth_oidc import (
+    OIDC_TX_COOKIE,
+    OIDC_TX_TTL_SECONDS,
+    ForgeAuthOidcError,
+    configured_issuer as forgeauth_configured_issuer,
+    create_authorize_transaction as forgeauth_create_tx,
+    exchange_code_and_verify as forgeauth_exchange_and_verify,
+    expected_app_origin as forgeauth_expected_app_origin,
+    is_sso_enabled as forgeauth_is_sso_enabled,
+)
 
 @contextlib.asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: ARG001
@@ -171,6 +183,7 @@ async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: ARG001
     if os.environ.get("DATABASE_URL"):
         try:
             ensure_ip_access_tables()
+            ensure_forgeauth_sso_schema()
         except Exception:
             pass
         from app.health_watchdog import note_check
@@ -520,6 +533,7 @@ app.add_middleware(IpAccessMiddleware)
 
 
 @app.get("/")
+@app.get("/login")
 def frontend_index():
     index = FRONTEND_DIST / "index.html"
     if index.exists():
@@ -527,6 +541,25 @@ def frontend_index():
         # browser keeps loading an old bundle after a deploy.
         return FileResponse(index, headers={"Cache-Control": "no-cache"})
     return {"service": "ForgeRouter", "dashboard": "not_built"}
+
+
+@app.get("/auth/forgeauth/callback")
+def frontend_oidc_callback():
+    index = FRONTEND_DIST / "index.html"
+    if index.exists():
+        # Callback URL carries single-use OAuth ?code=&state=: forbid caching and referrer leakage.
+        return FileResponse(
+            index,
+            headers={
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+            },
+        )
+    return JSONResponse(
+        status_code=200,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+        content={"service": "ForgeRouter", "dashboard": "not_built"},
+    )
 
 def _read_version() -> str:
     return _versioning_read_version()
@@ -2198,6 +2231,312 @@ def auth_sso(request: Request):
             content={"error": {"message": "Login store unavailable (database unreachable)", "type": "auth_store_unavailable"}},
         )
     return {"token": token, "username": user["username"], "must_change_password": user["must_change_password"]}
+
+
+def _is_secure_oidc_request(request: Request) -> bool:
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if proto == "https" or request.url.scheme == "https":
+        return True
+    env = os.environ.get("FORGEROUTER_ENV", os.environ.get("ENVIRONMENT", "")).strip().lower()
+    return env not in ("development", "dev", "test") and not bool(os.environ.get("PYTEST_CURRENT_TEST"))
+
+
+def _no_store(resp: JSONResponse) -> JSONResponse:
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def _check_oidc_same_origin(request: Request) -> JSONResponse | None:
+    """Prevent Login-CSRF by requiring strict same-origin requests on OIDC start/exchange."""
+    from urllib.parse import urlsplit
+
+    sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+    if sec_fetch_site and sec_fetch_site != "same-origin":
+        return _no_store(
+            JSONResponse(
+                status_code=403,
+                content={"error": {"message": "Cross-origin OIDC request rejected", "type": "csrf_origin_invalid"}},
+            )
+        )
+
+    raw_origin = request.headers.get("origin", "").strip()
+    if not raw_origin:
+        referer = request.headers.get("referer", "").strip()
+        if referer:
+            parts = urlsplit(referer)
+            if parts.scheme and parts.netloc:
+                raw_origin = f"{parts.scheme}://{parts.netloc}"
+
+    env = os.environ.get("FORGEROUTER_ENV", os.environ.get("ENVIRONMENT", "")).strip().lower()
+    is_dev_test = env in ("development", "dev", "test") or bool(os.environ.get("PYTEST_CURRENT_TEST"))
+    if not raw_origin:
+        if is_dev_test and not os.environ.get("FORGEROUTER_FORCE_STRICT_ORIGIN"):
+            return None
+        return _no_store(
+            JSONResponse(
+                status_code=403,
+                content={"error": {"message": "Origin header is required for OIDC authentication", "type": "csrf_origin_missing"}},
+            )
+        )
+
+    allowed: set[str] = set()
+    try:
+        allowed.add(forgeauth_expected_app_origin())
+    except ForgeAuthOidcError:
+        return _no_store(
+            JSONResponse(
+                status_code=503,
+                content={"error": {"message": "ForgeAuth OIDC redirect origin misconfigured", "type": "oidc_misconfigured"}},
+            )
+        )
+
+    # Never trust Host/request.url in production (uvicorn runs HTTP behind tunnel).
+    if is_dev_test and not os.environ.get("FORGEROUTER_FORCE_STRICT_ORIGIN"):
+        req_parts = urlsplit(str(request.url))
+        if req_parts.scheme and req_parts.netloc:
+            allowed.add(f"{req_parts.scheme}://{req_parts.netloc}".lower())
+
+    if raw_origin.lower() not in allowed:
+        return _no_store(
+            JSONResponse(
+                status_code=403,
+                content={"error": {"message": "Origin not authorized for OIDC authentication", "type": "csrf_origin_invalid"}},
+            )
+        )
+    return None
+
+
+def _clear_oidc_cookie(resp: JSONResponse, request: Request) -> JSONResponse:
+    resp.headers["Cache-Control"] = "no-store"
+    resp.delete_cookie(
+        key=OIDC_TX_COOKIE,
+        path="/auth/forgeauth",
+        httponly=True,
+        secure=_is_secure_oidc_request(request),
+        samesite="lax",
+    )
+    return resp
+
+
+@app.get("/auth/forgeauth/config")
+def auth_forgeauth_config():
+    """Public login configuration: ForgeAuth SSO discovery + public reCAPTCHA site key."""
+    enabled = forgeauth_is_sso_enabled()
+    issuer = None
+    if enabled:
+        try:
+            issuer = forgeauth_configured_issuer()
+        except ForgeAuthOidcError:
+            enabled = False
+    # Only expose public site key when backend reCAPTCHA enforcement is configured (prevents local dev mismatch).
+    has_recaptcha_secret = bool(os.environ.get("RECAPTCHA_SECRET_KEY", "").strip())
+    site_key = (
+        (os.environ.get("RECAPTCHA_SITE_KEY", "").strip() or os.environ.get("VITE_RECAPTCHA_SITE_KEY", "").strip() or None)
+        if has_recaptcha_secret
+        else None
+    )
+    return {
+        "enabled": enabled,
+        "issuer": issuer,
+        "recaptcha_site_key": site_key,
+    }
+
+
+@app.post("/auth/forgeauth/start")
+def auth_forgeauth_start(request: Request):
+    """Start OIDC Authorization Code + PKCE S256 transaction with ForgeAuth."""
+    client_ip, peer_ip = _request_client_ip(request)
+    ua = request.headers.get("user-agent", "")
+    blocked, retry_after = check_login_rate_limit(client_ip, "__oidc_start__")
+    if blocked:
+        enqueue_ip_access_event(
+            client_ip=client_ip,
+            peer_ip=peer_ip,
+            method="POST",
+            path="/auth/forgeauth/start",
+            scope="admin",
+            reason="login_rate_limited",
+            user_agent=ua[:300],
+        )
+        return _no_store(
+            JSONResponse(
+                status_code=429,
+                headers={"Retry-After": str(retry_after)},
+                content={"error": {"message": f"Too many attempts. Try again in {retry_after}s.", "type": "rate_limited"}},
+            )
+        )
+
+    origin_err = _check_oidc_same_origin(request)
+    if origin_err is not None:
+        return origin_err
+
+    if not forgeauth_is_sso_enabled():
+        return _no_store(
+            JSONResponse(
+                status_code=503,
+                content={"error": {"message": "ForgeAuth SSO is not enabled", "type": "sso_disabled"}},
+            )
+        )
+    try:
+        authorize_url, tx_token = forgeauth_create_tx()
+    except ForgeAuthOidcError as exc:
+        return _no_store(
+            JSONResponse(
+                status_code=exc.status_code,
+                content={"error": {"message": exc.message, "type": exc.code}},
+            )
+        )
+
+    resp = _no_store(JSONResponse(status_code=200, content={"authorize_url": authorize_url}))
+    resp.set_cookie(
+        key=OIDC_TX_COOKIE,
+        value=tx_token,
+        max_age=OIDC_TX_TTL_SECONDS,
+        httponly=True,
+        secure=_is_secure_oidc_request(request),
+        samesite="lax",
+        path="/auth/forgeauth",
+    )
+    return resp
+
+
+@app.post("/auth/forgeauth/exchange")
+async def auth_forgeauth_exchange(request: Request):
+    """Complete ForgeAuth OIDC callback: validate PKCE + RS256 ID token, resolve linked user,
+    and issue a normal ForgeRouter dashboard session (2FA already verified in ForgeAuth).
+    Parses JSON manually so malformed payloads never bypass same-origin, rate limiting,
+    Cache-Control: no-store, or guaranteed forgerouter_oidc_tx cookie deletion."""
+    client_ip, peer_ip = _request_client_ip(request)
+    ua = request.headers.get("user-agent", "")
+    blocked, retry_after = check_login_rate_limit(client_ip, "__oidc_exchange__")
+    if blocked:
+        enqueue_ip_access_event(
+            client_ip=client_ip,
+            peer_ip=peer_ip,
+            method="POST",
+            path="/auth/forgeauth/exchange",
+            scope="admin",
+            reason="login_rate_limited",
+            user_agent=ua[:300],
+        )
+        resp = JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+            content={"error": {"message": f"Too many attempts. Try again in {retry_after}s.", "type": "rate_limited"}},
+        )
+        return _clear_oidc_cookie(resp, request)
+
+    origin_err = _check_oidc_same_origin(request)
+    if origin_err is not None:
+        return _clear_oidc_cookie(origin_err, request)
+
+    if not forgeauth_is_sso_enabled():
+        return _clear_oidc_cookie(
+            JSONResponse(status_code=503, content={"error": {"message": "ForgeAuth SSO is not enabled", "type": "sso_disabled"}}),
+            request,
+        )
+
+    try:
+        raw_body = await request.json()
+    except Exception:
+        record_login_failure(client_ip, "__oidc_exchange__")
+        return _clear_oidc_cookie(
+            JSONResponse(status_code=400, content={"error": {"message": "Corpo JSON inválido.", "type": "invalid_request"}}),
+            request,
+        )
+
+    code = raw_body.get("code") if isinstance(raw_body, dict) else None
+    state = raw_body.get("state") if isinstance(raw_body, dict) else None
+    if (
+        not isinstance(code, str)
+        or not isinstance(state, str)
+        or not (16 <= len(code.strip()) <= 256)
+        or not (8 <= len(state.strip()) <= 512)
+    ):
+        record_login_failure(client_ip, "__oidc_exchange__")
+        return _clear_oidc_cookie(
+            JSONResponse(
+                status_code=400,
+                content={"error": {"message": "Parâmetros code/state inválidos ou ausentes.", "type": "invalid_request"}},
+            ),
+            request,
+        )
+
+    tx_cookie = request.cookies.get(OIDC_TX_COOKIE)
+    try:
+        verified = await asyncio.to_thread(
+            forgeauth_exchange_and_verify,
+            code=code.strip(),
+            state=state.strip(),
+            tx_cookie=tx_cookie,
+        )
+    except ForgeAuthOidcError as exc:
+        record_login_failure(client_ip, "__oidc_exchange__")
+        return _clear_oidc_cookie(
+            JSONResponse(status_code=exc.status_code, content={"error": {"message": exc.message, "type": exc.code}}),
+            request,
+        )
+
+    try:
+        user = await asyncio.to_thread(find_user_by_forgeauth_identity_id, str(verified.identity_id))
+    except Exception:
+        return _clear_oidc_cookie(
+            JSONResponse(
+                status_code=503,
+                content={"error": {"message": "Login store unavailable (database unreachable)", "type": "auth_store_unavailable"}},
+            ),
+            request,
+        )
+
+    if not user or (user.get("username") or "").strip().lower() == "lia-agente":
+        record_login_failure(client_ip, "__oidc_exchange__")
+        return _clear_oidc_cookie(
+            JSONResponse(
+                status_code=403,
+                content={
+                    "error": {
+                        "message": "Esta identidade ForgeAuth não está vinculada a uma conta humana ativa no ForgeRouter.",
+                        "type": "sso_unlinked_or_inactive",
+                    }
+                },
+            ),
+            request,
+        )
+
+    clear_login_failures(client_ip, "__oidc_exchange__")
+
+    def _open_session_sync() -> tuple[str, dict]:
+        try:
+            tok = create_session(user["user_id"], ip_address=client_ip, user_agent=ua)
+        except TypeError:
+            tok = create_session(user["user_id"])
+        return tok, user_permissions(user)
+
+    try:
+        token, perms = await asyncio.to_thread(_open_session_sync)
+    except Exception:
+        return _clear_oidc_cookie(
+            JSONResponse(
+                status_code=503,
+                content={"error": {"message": "Login store unavailable (database unreachable)", "type": "auth_store_unavailable"}},
+            ),
+            request,
+        )
+
+    resp = JSONResponse(
+        status_code=200,
+        content={
+            "token": token,
+            "username": user["username"],
+            "must_change_password": user["must_change_password"],
+            "is_admin": user.get("is_admin", False),
+            "full_name": user.get("full_name"),
+            "email": user.get("email"),
+            "avatar_data_url": user.get("avatar_data_url"),
+            "permissions": perms,
+        },
+    )
+    return _clear_oidc_cookie(resp, request)
 
 
 @app.get("/auth/me")

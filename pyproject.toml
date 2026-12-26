@@ -1,6 +1,6 @@
 [project]
 name = "forgerouter"
-version = "0.2.1"
+version = "0.3.0"
 description = "Hermes AI Proxy Router"
 requires-python = ">=3.11"
 
